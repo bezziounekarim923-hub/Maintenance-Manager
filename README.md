@@ -63,13 +63,24 @@ est déjà isolé dans `app/manuals/analyzer.py` pour être remplacé/complété
 
 ## Démarrage rapide
 
-### Windows (utilisateur final)
+### Windows — installation la plus simple
+
+1. Installez **Python 3.11+** en cochant *« Add python.exe to PATH »* (<https://www.python.org/downloads/>)
+2. Téléchargez le projet (**Code → Download ZIP**) et décompressez-le, ex. `C:\MaintenanceManager`
+3. **Double-cliquez sur `Installer_Windows.bat`** : installation, raccourci Bureau, données de
+   démonstration facultatives, puis lancement automatique
+4. Connexion : **admin / admin**
+
+### Windows — installateur autonome (postes de l'atelier)
 
 ```
+build_tools\construire_windows.bat   →   dist\Setup_MaintenanceManager.exe
 Setup_MaintenanceManager.exe → Installation → Raccourci bureau → Lancer l'application
 ```
 
-Aucun prérequis : ni Python, ni Visual Studio, ni bibliothèque à installer.
+Sur le poste final : aucun prérequis, ni Python, ni Visual Studio, ni bibliothèque.
+
+👉 Procédure détaillée et dépannage : [`docs/INSTALLATION.md`](docs/INSTALLATION.md)
 
 ### Depuis les sources (développement)
 
@@ -191,6 +202,7 @@ anomalie → historique → rapports → exports PDF → sauvegarde.
 
 ## Documentation
 
+- [`docs/INSTALLATION.md`](docs/INSTALLATION.md) — installation pas à pas sur PC Windows
 - [`docs/CAHIER_DES_CHARGES.md`](docs/CAHIER_DES_CHARGES.md) — cahier des charges de référence
 - [`docs/GUIDE_UTILISATEUR.md`](docs/GUIDE_UTILISATEUR.md) — mode d'emploi en français
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — architecture technique, base de données, API
