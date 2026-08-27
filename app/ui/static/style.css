@@ -101,10 +101,14 @@ table { width: 100%; border-collapse: collapse; background: #fff; }
 th, td { padding: 8px 10px; border-bottom: 1px solid var(--bord); text-align: left;
   vertical-align: top; }
 th { background: #eef2f7; color: #33475b; font-size: 12px; text-transform: uppercase;
-  letter-spacing: .4px; position: sticky; top: 56px; }
+  letter-spacing: .4px; }
 tbody tr:hover { background: #f7fafd; }
 .tableau-boite { border: 1px solid var(--bord); border-radius: 8px; overflow: auto;
-  box-shadow: var(--ombre); background: #fff; }
+  box-shadow: var(--ombre); background: #fff; max-height: 72vh; }
+/* En-tête figé pendant le défilement, à l'intérieur du cadre du tableau */
+.tableau-boite thead th { position: sticky; top: 0; z-index: 2;
+  box-shadow: inset 0 -1px 0 var(--bord); }
+.modale .tableau-boite { max-height: 60vh; }
 
 /* ---------- Boutons ---------- */
 button, .bouton {
