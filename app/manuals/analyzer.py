@@ -163,6 +163,8 @@ def nettoyer_pages(pages: list[str]) -> list[str]:
                 continue
             if _gabarit(depouillee) in repetees or RE_NUM_PAGE.match(depouillee):
                 continue
+            # Les puces sont souvent extraites sous forme « (cid:127) » ou « ● »
+            ligne = re.sub(r"\(cid:\d+\)", "•", ligne)
             lignes.append(ligne.rstrip())
         # Recollage des mots coupés en fin de ligne (« net-\ntoyage »)
         fusionnees: list[str] = []
@@ -832,6 +834,225 @@ def analyser_tableaux(tableaux_par_page: list[list]) -> list[TacheProposee]:
                 propositions.append(proposee)
     return propositions
 
+
+# --------------------------------------------------------------------------- #
+# Mode « rubriques périodiques » : un titre de périodicité suivi d'une liste
+#   ENTRETIEN JOURNALIER
+#     • Vérifier le niveau d'huile hydraulique
+#     • Contrôler l'absence de fuite
+# C'est la mise en page la plus fréquente des manuels constructeurs.
+# --------------------------------------------------------------------------- #
+
+RE_PUCE = re.compile(r"^\s*[•▪‣◦·*\-–—o]\s+|^\s*\d{1,2}\s*[.)]\s+")
+MOTS_RUBRIQUE = ("entretien", "maintenance", "operations", "operation", "controles",
+                 "controle", "verifications", "interventions", "travaux", "graissage",
+                 "manutenzione", "wartung", "mantenimiento", "service", "inspection",
+                 "de fonctionnement", "de service", "de travail", "machine", "periodicite",
+                 "frequence")
+
+
+def _entete_periodique(ligne: str) -> Frequence | None:
+    """Vrai si la ligne EST un titre de périodicité (« TOUTES LES 500 HEURES »).
+
+    Une phrase du texte courant qui contient une périodicité n'en est pas un :
+    seul un intitulé, sans autre contenu que la périodicité, est retenu.
+    """
+    brut = (ligne or "").strip()
+    if brut.endswith((".", ";", ",")) or _etiquette_de(brut):
+        return None                       # phrase, ou champ « Périodicité : … » d'une fiche
+    l = brut.strip(" .:—–-")
+    if not (3 <= len(l) <= 90):
+        return None
+    m = RE_FREQ_LIBRE.search(l)
+    if not m:
+        return None
+    # Ce qui reste une fois la périodicité retirée doit être un simple habillage
+    reste = re.sub(r"[^a-z ]", " ", _norm(l.replace(m.group(1), " ")))
+    inconnus = [x for x in reste.split() if len(x) > 2 and x not in MOTS_RUBRIQUE]
+    if len(inconnus) > 1:
+        return None
+    f = analyser_frequence(langues.normaliser_nombres_en_lettres(l))
+    return f if (f.valeur or f.condition) else None
+
+
+def _est_operation(ligne: str) -> bool:
+    """Ligne d'une liste d'opérations d'entretien."""
+    l = (ligne or "").strip()
+    if not (5 <= len(l) <= 200):
+        return False
+    if _etiquette_de(l):
+        return False                      # « Type de maintenance : … » est un champ, pas une tâche
+    if RE_PUCE.match(l):
+        return True
+    n = _norm(RE_PUCE.sub("", l))
+    premier = n.split()[0] if n.split() else ""
+    return premier in langues.VERBES_PROCEDURE or bool(langues.deviner_type(n.split(" de ")[0]))
+
+
+def analyser_rubriques(pages: list[str]) -> list[TacheProposee]:
+    propositions: list[TacheProposee] = []
+    for num_page, texte in enumerate(pages, start=1):
+        lignes = [l.rstrip() for l in (texte or "").splitlines()]
+        i = 0
+        while i < len(lignes):
+            frequence = _entete_periodique(lignes[i])
+            if not frequence:
+                i += 1
+                continue
+            titre_rubrique = lignes[i].strip(" .:—–-")
+            operations: list[str] = []
+            j = i + 1
+            vides = 0
+            while j < len(lignes) and len(operations) < 40:
+                ligne = lignes[j].strip()
+                if not ligne:
+                    vides += 1
+                    if vides >= 3 and operations:
+                        break
+                    j += 1
+                    continue
+                if _entete_periodique(ligne):
+                    break
+                if _est_operation(ligne):
+                    operations.append(RE_PUCE.sub("", ligne).strip(" .;:"))
+                    vides = 0
+                    hors_liste = 0
+                elif operations and ligne[:1].islower() and len(ligne) < 90:
+                    operations[-1] = f"{operations[-1]} {ligne}".strip()   # ligne repliée
+                else:
+                    hors_liste = locals().get("hors_liste", 0) + 1
+                    if operations or hors_liste >= 2:
+                        break
+                j += 1
+            if len(operations) < 2:
+                i = max(j, i + 1)         # une rubrique isolée est presque toujours un faux positif
+                continue
+            for op in operations:
+                nom = re.sub(r"\s+", " ", op).strip()
+                if len(nom) < 5:
+                    continue
+                proposee = TacheProposee(
+                    numero_fiche=None,
+                    nom=nom[:200],
+                    type_maintenance=deviner_type(nom, nom),
+                    frequence=frequence,
+                    duree_prevue=extraire_duree(nom),
+                    instructions=nom,
+                    page_source=num_page,
+                    etapes=[],
+                    mesures=extraire_mesures(nom),
+                    confiance=0.7,
+                )
+                proposee.avertissement = _frequence_douteuse(frequence)
+                proposee.instructions = f"{titre_rubrique} — {nom}"
+                propositions.append(proposee)
+            i = j
+    return propositions
+
+
+# --------------------------------------------------------------------------- #
+# Mode « grille de périodicités » : une colonne par périodicité, croix dans les cases
+#   Opération                        | J | H | M | T | A
+#   Graissage des roulements         |   | X |   |   |
+# --------------------------------------------------------------------------- #
+
+MARQUES = {"x", "xx", "*", "o", "●", "•", "✓", "v", "1", "√", "◆", "■"}
+
+# Codes de périodicité utilisés dans les grilles françaises
+CODES_PERIODICITE = {
+    "j": (1, "jours"), "q": (1, "jours"), "d": (1, "jours"),
+    "h": (7, "jours"), "hb": (7, "jours"), "w": (7, "jours"),
+    "s": (7, "jours"), "sem": (7, "jours"),
+    "b": (15, "jours"), "qz": (15, "jours"),
+    "m": (1, "mois"), "me": (1, "mois"),
+    "t": (3, "mois"), "tr": (3, "mois"), "q3": (3, "mois"),
+    "se": (6, "mois"), "sm": (6, "mois"), "6m": (6, "mois"),
+    "a": (12, "mois"), "an": (12, "mois"), "y": (12, "mois"),
+    "2a": (24, "mois"),
+}
+
+RE_LEGENDE = re.compile(
+    r"\b([A-Za-z0-9]{1,3})\s*[=:]\s*([A-Za-zéèêëàâîïôöùûü/ ]{4,30})", re.IGNORECASE)
+
+
+def _legende_periodicites(pages: list[str]) -> dict[str, Frequence]:
+    """Lit la légende du plan (« J = journalier, H = hebdomadaire… »).
+
+    Le manuel dit lui-même ce que signifient ses codes : c'est plus fiable
+    que n'importe quelle convention supposée.
+    """
+    legende: dict[str, Frequence] = {}
+    for texte in pages[:20]:
+        for code, libelle in RE_LEGENDE.findall(texte or ""):
+            f = analyser_frequence(langues.normaliser_nombres_en_lettres(libelle))
+            if f.valeur:
+                legende[_norm(code)] = f
+    return legende
+
+
+def _frequence_de_colonne(entete: str, legende: dict[str, Frequence]) -> Frequence | None:
+    """Interprète l'en-tête d'une colonne de périodicité."""
+    cle = _norm(entete).strip(" .:*#()")
+    if not cle:
+        return None
+    if cle in legende:
+        return legende[cle]
+    f = analyser_frequence(langues.normaliser_nombres_en_lettres(entete))
+    if f.valeur:
+        return f
+    if cle in CODES_PERIODICITE:
+        valeur, unite = CODES_PERIODICITE[cle]
+        return Frequence(("calendaire"), float(valeur), unite, texte=entete)
+    return None
+
+
+def analyser_grille(tableaux_par_page: list[list], pages: list[str]) -> list[TacheProposee]:
+    legende = _legende_periodicites(pages)
+    propositions: list[TacheProposee] = []
+    for num_page, tables in enumerate(tableaux_par_page or [], start=1):
+        for table in tables:
+            if len(table) < 2 or len(table[0]) < 3:
+                continue
+            entete = table[0]
+            colonnes_freq = {}
+            for i, cellule in enumerate(entete[1:], start=1):
+                f = _frequence_de_colonne(cellule, legende)
+                if f:
+                    colonnes_freq[i] = f
+            if len(colonnes_freq) < 2:
+                continue          # ce n'est pas une grille de périodicités
+            # Colonne du libellé : la première qui n'est pas une périodicité
+            col_nom = next((i for i in range(len(entete)) if i not in colonnes_freq), 0)
+            for ligne in table[1:]:
+                if col_nom >= len(ligne):
+                    continue
+                nom = re.sub(r"\s+", " ", (ligne[col_nom] or "")).strip(" .;:")
+                if len(nom) < 5 or _norm(nom) in ("operation", "operations", "designation",
+                                                  "tache", "taches", "description"):
+                    continue
+                for i, frequence in colonnes_freq.items():
+                    if i >= len(ligne):
+                        continue
+                    valeur = _norm((ligne[i] or "")).strip(" .")
+                    if valeur not in MARQUES:
+                        continue
+                    proposee = TacheProposee(
+                        numero_fiche=None,
+                        nom=nom[:200],
+                        type_maintenance=deviner_type(nom, nom),
+                        frequence=frequence,
+                        duree_prevue=None,
+                        instructions=f"{nom} — périodicité « {entete[i]} » du plan d'entretien",
+                        page_source=num_page,
+                        etapes=[],
+                        mesures=extraire_mesures(nom),
+                        confiance=0.7,
+                    )
+                    proposee.avertissement = _frequence_douteuse(frequence)
+                    propositions.append(proposee)
+    return propositions
+
+
 def analyser_manuel(chemin: str | Path) -> dict:
     """Analyse complète d'un manuel PDF : retourne les propositions de tâches."""
     extrait = extraire_pdf(chemin)
@@ -850,18 +1071,33 @@ def analyser_pages(pages: list[str], tableaux: list[list] | None = None) -> dict
     diagnostic = _diagnostic(pages)
 
     fiches = decouper_fiches(pages)
-    par_fiches = [p for p in (analyser_fiche(f) for f in fiches) if p]
-    par_tableaux = analyser_tableaux(tableaux or [])
-    par_paragraphes = analyser_paragraphes(pages) if len(par_fiches) < 2 else []
-
     candidats = [
-        ("fiches", par_fiches),
-        ("tableau", par_tableaux),
-        ("paragraphes", par_paragraphes),
+        ("fiches", [p for p in (analyser_fiche(f) for f in fiches) if p]),
+        ("tableau", analyser_tableaux(tableaux or [])),
+        ("grille", analyser_grille(tableaux or [], pages)),
+        ("rubriques", analyser_rubriques(pages)),
+        ("paragraphes", analyser_paragraphes(pages)),
     ]
-    methode, propositions = max(candidats, key=lambda c: (_score(c[1]), len(c[1])))
-    if not propositions:
-        methode = "aucune"
+    candidats.sort(key=lambda c: (-_score(c[1]), -len(c[1])))
+
+    # Un manuel réel mélange souvent les mises en page (un plan en grille ET des
+    # fiches détaillées) : on part de la meilleure stratégie puis on complète avec
+    # ce que les autres ont trouvé en plus, sans jamais dupliquer une opération.
+    STRUCTUREES = ("fiches", "tableau", "grille", "rubriques")
+    structurees_trouvees = sum(len(t) for nom, t in candidats if nom in STRUCTUREES)
+
+    propositions: list[TacheProposee] = []
+    methodes_retenues: list[str] = []
+    for nom_methode, trouvees in candidats:
+        # La lecture au fil du texte est un filet de sécurité : elle n'est utilisée
+        # que si aucune mise en page structurée n'a été reconnue, sinon elle ajoute du bruit.
+        if nom_methode == "paragraphes" and structurees_trouvees >= 2:
+            continue
+        avant = len(propositions)
+        propositions = _completer(propositions, trouvees)
+        if len(propositions) > avant:
+            methodes_retenues.append(nom_methode)
+    methode = methodes_retenues[0] if methodes_retenues else "aucune"
 
     propositions = _dedoublonner(propositions)
     for p in propositions:
@@ -869,11 +1105,13 @@ def analyser_pages(pages: list[str], tableaux: list[list] | None = None) -> dict
     propositions.sort(key=lambda p: (-p.confiance, p.page_source or 0))
 
     diagnostic["nb_fiches_detectees"] = len(fiches)
+    diagnostic["methodes"] = methodes_retenues
     diagnostic["par_methode"] = {nom: len(liste) for nom, liste in candidats}
     diagnostic["message"] = diagnostic["message"] or _conseil(propositions, diagnostic)
     return {
         "nb_pages": len(pages),
         "methode": methode,
+        "methodes": methodes_retenues,
         "langue": diagnostic["langue"],
         "nb_taches": len(propositions),
         "nb_a_verifier": sum(1 for p in propositions if p.avertissement),
@@ -895,6 +1133,29 @@ def _conseil(propositions: list[TacheProposee], diagnostic: dict) -> str:
             "périodicités (« toutes les 500 heures », « ogni 6 mesi »…). Les chapitres "
             "purement descriptifs n'en contiennent pas : dans ce cas, créez les gammes "
             "à la main à partir du chapitre « maintenance » du manuel.")
+
+
+def _completer(retenues: list[TacheProposee],
+               nouvelles: list[TacheProposee]) -> list[TacheProposee]:
+    """Ajoute les opérations qu'une autre stratégie a vues en plus, sans doublon."""
+    connues = {_cle_tache(p) for p in retenues}
+    resultat = list(retenues)
+    for p in nouvelles:
+        cle = _cle_tache(p)
+        if cle in connues:
+            continue
+        connues.add(cle)
+        resultat.append(p)
+    return resultat
+
+
+def _cle_tache(p: TacheProposee) -> str:
+    """Identité d'une opération : son intitulé, indépendamment de la mise en page.
+
+    Les croix des grilles (« … de broche X ») et la ponctuation sont ignorées.
+    """
+    mots = [m for m in re.sub(r"[^a-z0-9]+", " ", _norm(p.nom)).split() if len(m) > 1]
+    return " ".join(mots)[:70]
 
 
 def _score(propositions: list[TacheProposee]) -> float:

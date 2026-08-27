@@ -351,6 +351,98 @@ def manuel_italien() -> Path:
     return chemin
 
 
+# --------------------------------------------------------------------------- #
+# 6. Manuel français « périodicité en titre + liste d'opérations »
+#    (mise en page la plus fréquente des manuels constructeurs français)
+# --------------------------------------------------------------------------- #
+
+RUBRIQUES_FR = [
+    ("ENTRETIEN JOURNALIER", [
+        "Vérifier le niveau d'huile hydraulique",
+        "Contrôler l'absence de fuite sur les flexibles",
+        "Nettoyer les cellules photoélectriques",
+        "Vérifier le fonctionnement des arrêts d'urgence",
+    ]),
+    ("ENTRETIEN HEBDOMADAIRE", [
+        "Graisser les glissières du chariot",
+        "Contrôler la tension de la courroie d'entraînement",
+        "Purger le réservoir d'air comprimé",
+    ]),
+    ("TOUTES LES 500 HEURES DE FONCTIONNEMENT", [
+        "Remplacer le filtre à huile hydraulique",
+        "Contrôler l'usure des patins de guidage",
+        "Vérifier le serrage des boulons d'ancrage (couple 120 Nm)",
+    ]),
+    ("TOUS LES 6 MOIS", [
+        "Vidanger le réducteur principal",
+        "Contrôler l'isolement du moteur principal",
+        "Vérifier l'étalonnage du capteur de position",
+    ]),
+    ("ANNUELLEMENT", [
+        "Remplacer les courroies trapézoïdales",
+        "Contrôler la géométrie du bâti",
+    ]),
+]
+
+
+def manuel_rubriques_fr() -> Path:
+    """Chapitre d'entretien où la périodicité est un titre suivi d'une liste."""
+    doc, chemin = _document("manuel_rubriques_fr.pdf", "Manuel d'entretien TR4")
+    el = [Paragraph("MANUEL DE MAINTENANCE — TR4", TITRE),
+          Paragraph("Machine de tréfilage TR4 — notice d'entretien", NORMAL),
+          PageBreak(),
+          Paragraph("4. DESCRIPTION GÉNÉRALE", H1),
+          Paragraph("Ce chapitre présente les caractéristiques de la machine, "
+                    "ses dimensions et ses raccordements. Aucune opération d'entretien "
+                    "n'y est décrite.", NORMAL),
+          PageBreak(),
+          Paragraph("8. PROGRAMME D'ENTRETIEN PRÉVENTIF", H1)]
+    for titre, operations in RUBRIQUES_FR:
+        el.append(Spacer(1, 5 * mm))
+        el.append(Paragraph(titre, H1))
+        for op in operations:
+            el.append(Paragraph(f"• {op}", NORMAL))
+    doc.build(el)
+    return chemin
+
+
+# --------------------------------------------------------------------------- #
+# 7. Manuel français « grille de périodicités » (colonnes J / H / M / S / A)
+# --------------------------------------------------------------------------- #
+
+GRILLE_FR = [
+    ("Contrôle visuel général de la machine", "X", "", "", "", ""),
+    ("Nettoyage des filtres d'aspiration", "", "X", "", "", ""),
+    ("Graissage des roulements de broche", "", "X", "", "", ""),
+    ("Contrôle du niveau d'huile de la centrale", "", "", "X", "", ""),
+    ("Remplacement du filtre à air", "", "", "", "X", ""),
+    ("Vidange de la centrale hydraulique", "", "", "", "", "X"),
+    ("Contrôle de l'usure des mâchoires de serrage", "", "", "X", "", ""),
+    ("Vérification des sécurités et des capots", "", "", "", "X", ""),
+]
+
+
+def manuel_grille_fr() -> Path:
+    """Plan d'entretien en grille : une colonne par périodicité, croix dans les cases."""
+    doc, chemin = _document("manuel_grille_fr.pdf", "Plan d'entretien MASTER")
+    el = [Paragraph("PLAN D'ENTRETIEN PRÉVENTIF", TITRE),
+          Paragraph("Machine MASTER — périodicités : J = journalier, H = hebdomadaire, "
+                    "M = mensuel, T = trimestriel, A = annuel", NORMAL),
+          Spacer(1, 6 * mm)]
+    donnees = [["Opération", "J", "H", "M", "T", "A"]] + [list(l) for l in GRILLE_FR]
+    tableau = Table(donnees, colWidths=[95 * mm] + [15 * mm] * 5, repeatRows=1)
+    tableau.setStyle(TableStyle([
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.Color(0.85, 0.88, 0.92)),
+        ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+        ("ALIGN", (1, 0), (-1, -1), "CENTER"),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+    ]))
+    el.append(tableau)
+    doc.build(el)
+    return chemin
+
+
 def generer_tous() -> dict[str, Path]:
     resultats = {
         "plan_tableau": plan_tableau(),
@@ -358,6 +450,8 @@ def generer_tous() -> dict[str, Path]:
         "anglais": manuel_anglais(),
         "scanne": manuel_scanne(),
         "italien": manuel_italien(),
+        "rubriques_fr": manuel_rubriques_fr(),
+        "grille_fr": manuel_grille_fr(),
     }
     return resultats
 

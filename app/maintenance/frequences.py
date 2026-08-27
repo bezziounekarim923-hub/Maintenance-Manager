@@ -88,6 +88,11 @@ MOTS_CALENDAIRE = {
     "trimestralmente": (3, "mois"), "semestralmente": (6, "mois"),
     "annualmente": (12, "mois"), "anualmente": (12, "mois"), "biennale": (24, "mois"),
     "fortnightly": (14, "jours"), "bimonthly": (2, "mois"),
+    # Adverbes français
+    "quotidiennement": (1, "jours"), "journellement": (1, "jours"),
+    "hebdomadairement": (7, "jours"), "mensuellement": (1, "mois"),
+    "trimestriellement": (3, "mois"), "semestriellement": (6, "mois"),
+    "annuellement": (12, "mois"),
 }
 
 UNITES_COMPTEUR = {

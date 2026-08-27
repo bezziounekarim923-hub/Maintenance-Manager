@@ -330,3 +330,87 @@ def test_correction_manuelle_de_la_frequence(client, tmp_path, monkeypatch):
     assert enregistree["frequence_valeur"] == 3
     assert enregistree["frequence_unite"] == "mois"
     assert enregistree["frequence_texte"] == "tous les 3 mois"
+
+
+# --------------------------------------------------------------------------- #
+# Mises en page françaises courantes (§8)
+# --------------------------------------------------------------------------- #
+
+
+def test_rubriques_periodiques_francaises(tmp_path, monkeypatch):
+    """« ENTRETIEN JOURNALIER » suivi d'une liste : chaque ligne est une opération.
+
+    Cas réel : ces manuels ne donnaient qu'une seule proposition car l'analyseur
+    cherchait une périodicité DANS le paragraphe, jamais dans son titre.
+    """
+    from app.manuals import analyzer
+    from outils import generer_manuels_test as g
+
+    monkeypatch.setattr(g, "DOSSIER", tmp_path)
+    r = analyzer.analyser_manuel(g.manuel_rubriques_fr())
+
+    assert r["methode"] == "rubriques"
+    assert r["nb_taches"] == 15
+    par_nom = {t["nom"]: t for t in r["taches"]}
+
+    quotidiennes = [t for t in r["taches"] if t["frequence_valeur"] == 1
+                    and t["frequence_unite"] == "jours"]
+    assert len(quotidiennes) == 4
+    assert par_nom["Graisser les glissières du chariot"]["frequence_valeur"] == 7
+    assert par_nom["Graisser les glissières du chariot"]["type_maintenance"] == "Graissage"
+
+    filtre = par_nom["Remplacer le filtre à huile hydraulique"]
+    assert (filtre["frequence_type"], filtre["frequence_valeur"],
+            filtre["frequence_unite"]) == ("compteur", 500, "heures")
+    assert par_nom["Vidanger le réducteur principal"]["frequence_valeur"] == 6
+    assert par_nom["Remplacer les courroies trapézoïdales"]["frequence_valeur"] == 12
+
+    # Le chapitre descriptif ne doit produire aucune tâche
+    assert not any("DESCRIPTION" in t["nom"].upper() for t in r["taches"])
+
+
+def test_grille_de_periodicites_avec_croix(tmp_path, monkeypatch):
+    """Plan d'entretien en grille : une colonne par périodicité, croix dans les cases."""
+    from app.manuals import analyzer
+    from outils import generer_manuels_test as g
+
+    monkeypatch.setattr(g, "DOSSIER", tmp_path)
+    r = analyzer.analyser_manuel(g.manuel_grille_fr())
+
+    assert r["methode"] == "grille"
+    assert r["nb_taches"] == 8
+    par_nom = {t["nom"]: t for t in r["taches"]}
+
+    # La légende du manuel (« J = journalier, H = hebdomadaire… ») fait foi
+    assert par_nom["Contrôle visuel général de la machine"]["frequence_valeur"] == 1
+    assert par_nom["Contrôle visuel général de la machine"]["frequence_unite"] == "jours"
+    assert par_nom["Nettoyage des filtres d'aspiration"]["frequence_valeur"] == 7
+    assert par_nom["Contrôle du niveau d'huile de la centrale"]["frequence_unite"] == "mois"
+    assert par_nom["Contrôle du niveau d'huile de la centrale"]["frequence_valeur"] == 1
+    assert par_nom["Remplacement du filtre à air"]["frequence_valeur"] == 3
+    assert par_nom["Vidange de la centrale hydraulique"]["frequence_valeur"] == 12
+
+    # Les croix ne doivent pas polluer les intitulés
+    assert not any(t["nom"].rstrip().endswith(("X", "x")) for t in r["taches"])
+
+
+def test_legende_de_periodicites():
+    from app.manuals.analyzer import _legende_periodicites
+
+    legende = _legende_periodicites(["Périodicités : J = journalier, H = hebdomadaire, "
+                                     "M = mensuel, S = semestriel, A = annuel"])
+    assert legende["j"].valeur == 1 and legende["j"].unite == "jours"
+    assert legende["h"].valeur == 7
+    assert legende["s"].valeur == 6 and legende["s"].unite == "mois"
+    assert legende["a"].valeur == 12
+
+
+def test_titre_de_rubrique_vs_phrase():
+    """Une phrase du texte courant ne doit pas être prise pour un titre de rubrique."""
+    from app.manuals.analyzer import _entete_periodique
+
+    assert _entete_periodique("ENTRETIEN JOURNALIER") is not None
+    assert _entete_periodique("TOUTES LES 500 HEURES DE FONCTIONNEMENT") is not None
+    assert _entete_periodique("Annuellement") is not None
+    assert _entete_periodique("La lubrification doit être effectuée toutes les 500 heures.") is None
+    assert _entete_periodique("Fréquence : hebdomadaire") is None   # champ d'une fiche

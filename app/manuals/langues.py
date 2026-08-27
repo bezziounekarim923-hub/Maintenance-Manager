@@ -191,7 +191,9 @@ TYPES_MAINTENANCE = [
     # Serrage
     ("serrage", "Serrage"), ("serrer", "Serrage"), ("tightening", "Serrage"),
     ("serraggio", "Serrage"), ("anziehen", "Serrage"), ("apriete", "Serrage"),
-    # Vidange
+    # Vidange / purge
+    ("purge", "Vidange"), ("purger", "Vidange"), ("spurgo", "Vidange"),
+    ("drain", "Vidange"), ("entleeren", "Vidange"), ("purga", "Vidange"),
     ("vidange", "Vidange"), ("oil change", "Vidange"), ("cambio olio", "Vidange"),
     ("olwechsel", "Vidange"), ("cambio de aceite", "Vidange"),
     # Test / mesure / sécurité
@@ -241,6 +243,7 @@ VERBES_PROCEDURE = (
     "verificare", "controllare", "pulire", "ingrassare", "lubrificare", "sostituire",
     "regolare", "serrare", "smontare", "montare", "misurare", "posizionare", "rimuovere",
     "check", "clean", "grease", "lubricate", "replace", "adjust", "tighten", "inspect",
+    "purger", "vidanger", "graisser", "nettoyer", "changer", "resserrer", "purge",
     "prufen", "reinigen", "schmieren", "ersetzen", "einstellen",
     "comprobar", "limpiar", "engrasar", "sustituir", "ajustar", "apretar",
 )

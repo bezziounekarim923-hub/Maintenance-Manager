@@ -838,7 +838,8 @@ async function analyserManuel(manuelId) {
   ouvrirModale(`Tâches détectées — ${resultat.nb_taches} proposition(s)`, `
     ${bloc_diag}${conseil}
     <p class="mini">Analyse de ${resultat.nb_pages} page(s) — langue détectée :
-      <b>${h(resultat.langue || "—")}</b> — méthode : ${h(resultat.methode)}
+      <b>${h(resultat.langue || "—")}</b> — mise(s) en page reconnue(s) :
+      ${h((resultat.methodes || [resultat.methode]).join(" + "))}
       ${diag.nb_fiches_detectees != null ? ` — ${diag.nb_fiches_detectees} fiche(s) repérée(s)` : ""}
       ${resultat.nb_a_verifier ? ` — <b>${resultat.nb_a_verifier} périodicité(s) à vérifier</b>` : ""}.
       <b>L'IA est un assistant d'extraction : rien n'est publié sans votre validation.</b></p>
