@@ -29,6 +29,7 @@ class Mesure:
     mini: float | None = None
     maxi: float | None = None
     limite: float | None = None
+    limite_type: str = "min"   # "min" : la valeur doit rester >= limite ; "max" : <= limite
 
 
 @dataclass
@@ -79,29 +80,96 @@ class TacheProposee:
 # --------------------------------------------------------------------------- #
 
 
-def extraire_texte_pdf(chemin: str | Path) -> list[str]:
-    """Retourne le texte de chaque page du PDF (index 0 = page 1)."""
+def extraire_pdf(chemin: str | Path) -> dict:
+    """Extrait le texte ET les tableaux de chaque page du PDF.
+
+    Retourne {"pages": [texte_page1, ...], "tableaux": [[table_page1, ...], ...]}
+    où chaque table est une liste de lignes, chaque ligne une liste de cellules.
+    """
     import pdfplumber
 
     pages: list[str] = []
+    tableaux: list[list] = []
     with pdfplumber.open(str(chemin)) as pdf:
         for page in pdf.pages:
             try:
                 texte = page.extract_text() or ""
             except Exception:
                 texte = ""
-            if not texte.strip():
-                # Tableaux éventuels
-                try:
-                    tables = page.extract_tables() or []
-                    texte = "\n".join(
-                        " | ".join(c or "" for c in ligne)
-                        for table in tables for ligne in table
-                    )
-                except Exception:
-                    texte = ""
+            tables_page = []
+            try:
+                for table in (page.extract_tables() or []):
+                    lignes = [[(c or "").replace("\n", " ").strip() for c in ligne]
+                              for ligne in table if any(c for c in ligne)]
+                    if len(lignes) >= 2:
+                        tables_page.append(lignes)
+            except Exception:
+                pass
+            if not texte.strip() and tables_page:
+                texte = "\n".join(" | ".join(cellules) for t in tables_page for cellules in t)
+            elif tables_page:
+                # Les couples « étiquette | valeur » des tableaux complètent le texte brut
+                ajouts = [" | ".join(c for c in ligne if c)
+                          for t in tables_page for ligne in t if 2 <= len(ligne) <= 3]
+                if ajouts:
+                    texte = texte + "\n" + "\n".join(ajouts)
             pages.append(texte)
-    return pages
+            tableaux.append(tables_page)
+    return {"pages": pages, "tableaux": tableaux}
+
+
+def extraire_texte_pdf(chemin: str | Path) -> list[str]:
+    """Texte de chaque page (index 0 = page 1)."""
+    return extraire_pdf(chemin)["pages"]
+
+
+RE_NUM_PAGE = re.compile(
+    r"^\s*(page\s*)?\d{1,4}\s*(/|sur|of|von|di)?\s*\d{0,4}\s*$", re.IGNORECASE)
+
+
+def nettoyer_pages(pages: list[str]) -> list[str]:
+    """Supprime les en-têtes/pieds de page répétés, la numérotation et les césures.
+
+    Indispensable sur les manuels réels : sans cela, les lignes d'en-tête polluent
+    les fiches et faussent la détection des champs.
+    """
+    if not pages:
+        return pages
+    def _gabarit(ligne: str) -> str:
+        """Ligne « masquée » : les nombres deviennent #, ce qui rend comparables
+        « Page 2/12 » et « Page 7/12 »."""
+        return re.sub(r"\d+", "#", ligne.strip()).lower()
+
+    compteur: dict[str, int] = {}
+    for texte in pages:
+        lignes = [l.strip() for l in (texte or "").splitlines() if l.strip()]
+        for l in set(lignes[:3] + lignes[-3:]):
+            if 3 <= len(l) <= 120:
+                cle = _gabarit(l)
+                compteur[cle] = compteur.get(cle, 0) + 1
+    seuil = max(2, int(len(pages) * 0.5))
+    repetees = {l for l, n in compteur.items() if n >= seuil and not RE_FICHE.match(l)}
+
+    nettoyees: list[str] = []
+    for texte in pages:
+        lignes = []
+        for ligne in (texte or "").splitlines():
+            depouillee = ligne.strip()
+            if not depouillee:
+                lignes.append("")
+                continue
+            if _gabarit(depouillee) in repetees or RE_NUM_PAGE.match(depouillee):
+                continue
+            lignes.append(ligne.rstrip())
+        # Recollage des mots coupés en fin de ligne (« net-\ntoyage »)
+        fusionnees: list[str] = []
+        for ligne in lignes:
+            if fusionnees and fusionnees[-1].endswith("-") and ligne[:1].islower():
+                fusionnees[-1] = fusionnees[-1][:-1] + ligne.lstrip()
+            else:
+                fusionnees.append(ligne)
+        nettoyees.append("\n".join(fusionnees))
+    return nettoyees
 
 
 def nb_pages_pdf(chemin: str | Path) -> int:
@@ -119,11 +187,14 @@ RE_FICHE = re.compile(
     r"^\s*(?:fiche\s+(?:de\s+)?)?"
     r"(?:maintenance|entretien|operation|op\.|intervention|tache|task|job|service|"
     r"manutenzione|wartung|mantenimiento)\s*"
-    r"(?:n[°ºo]?\s*|num(?:ero)?\s*\.?\s*|#\s*)?"
+    r"(?:n[°ºo]?\.?\s*|nr\.?\s*|num(?:ero|ber)?\s*\.?\s*|#\s*)?"
     r"(\d{1,5})\b[\s:.\-–—]*(.*)$",
     re.IGNORECASE,
 )
-RE_FICHE_COURT = re.compile(r"^\s*n[°ºo]\s*(\d{1,5})\b[\s:.\-–—]*(.*)$", re.IGNORECASE)
+RE_FICHE_COURT = re.compile(r"^\s*n[°ºo]\.?\s*(\d{1,5})\b[\s:.\-–—]*(.*)$", re.IGNORECASE)
+RE_FICHE_MOT = re.compile(
+    r"^\s*(?:fiche|sheet|scheda|karte|ficha)\s*(?:n[°ºo]?\s*|#\s*)?(\d{1,5})\b[\s:.\-–—]*(.*)$",
+    re.IGNORECASE)
 
 ETIQUETTES = {
     # français + anglais + italien + allemand + espagnol (manuels multilingues fréquents)
@@ -200,7 +271,8 @@ def decouper_fiches(pages: list[str]) -> list[dict]:
     courante: dict | None = None
     for num_page, texte in enumerate(pages, start=1):
         for ligne in (texte or "").splitlines():
-            entete = RE_FICHE.match(ligne) or RE_FICHE_COURT.match(ligne)
+            entete = (RE_FICHE.match(ligne) or RE_FICHE_MOT.match(ligne)
+                      or RE_FICHE_COURT.match(ligne))
             if entete and _entete_plausible(ligne):
                 if courante:
                     fiches.append(courante)
@@ -266,48 +338,146 @@ def extraire_duree(texte: str) -> int | None:
     return total
 
 
+UNITES_MESURE = (r"µm|um|mm|cm|m\b|bar|kpa|mpa|psi|°c|c°|kg|g\b|n\.?m|nm|dan|%|v\b|a\b|"
+                 r"hz|kw|w\b|l/min|l\b|tr/min|rpm|ml|db")
+
 RE_MESURE = re.compile(
-    r"([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ \-']{2,40}?)\s*(?:de reference|de référence)?\s*[:=]?\s*"
-    r"(\d+(?:[.,]\d+)?)\s*(?:[-–à]\s*(\d+(?:[.,]\d+)?))?\s*"
-    r"(µm|um|mm|cm|m\b|bar|°c|c°|kg|n\.?m|nm|%|v\b|a\b|hz|l\b)",
+    r"([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ \-'\.]{2,40}?)\s*(?:de reference|de référence|nominale?|admissible)?\s*"
+    r"[:=]?\s*(?:entre\s+)?"
+    r"(\d+(?:[.,]\d+)?)\s*(?:[-–—à]|\.\.\.?|et)?\s*(\d+(?:[.,]\d+)?)?\s*"
+    r"(" + UNITES_MESURE + r")",
     re.IGNORECASE,
 )
 RE_LIMITE = re.compile(
-    r"(?:valeur\s+)?limite(?:\s+acceptable)?\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*"
-    r"(µm|um|mm|cm|bar|°c|kg|nm|%|v|a|hz|l)?",
+    r"(?:valeur\s+|seuil\s+|cote\s+|acceptable\s+|wear\s+|service\s+)?limit[e]?"
+    r"(?:\s+(?:acceptable|admissible|d'usure|mini\w*|maxi\w*|value))?"
+    r"\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(" + UNITES_MESURE + r")?",
+    re.IGNORECASE,
+)
+RE_LIMITE_MAXI = re.compile(
+    r"(?:maxi\w*|au maximum|ne pas depasser|ne pas dépasser|max\.?|jusqu'a|jusqu'à|<=?|inferieur|inférieur)"
+    r"\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(" + UNITES_MESURE + r")",
+    re.IGNORECASE,
+)
+RE_LIMITE_MINI = re.compile(
+    r"(?:mini\w*|au minimum|min\.?|>=?|superieur|supérieur|au moins)"
+    r"\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(" + UNITES_MESURE + r")",
     re.IGNORECASE,
 )
 
+# Mots qui ne désignent jamais une grandeur mesurée
+MOTS_NON_MESURE_EXACTS = {
+    "reference", "valeur", "limite", "limit", "code", "page", "type", "version", "modele",
+    "numero", "fiche", "note", "item", "total",
+}
+MOTS_NON_MESURE_PREFIXES = (
+    "limite", "acceptable limit", "wear limit", "valeur limite", "duree", "frequence",
+    "periodicite", "tolerance maxi", "page ", "figure", "photo", "article", "chapitre",
+    "maintenance", "operation", "tous les", "toutes les", "chaque", "apres", "environ",
+    "maxi", "mini", "max ", "min ", "ne pas", "au maximum", "au minimum", "jusqu", "seuil",
+    "inferieur", "superieur", "au moins", "soit", "every", "each",
+)
+
+
+# Grandeurs physiques usuelles : si le nom détecté en contient une, on ne garde
+# que la fin du libellé à partir de cette grandeur (« serrer au couple » -> « couple »).
+GRANDEURS = (
+    "pression", "temperature", "couple", "rugosite", "jeu", "tension", "debit", "epaisseur",
+    "niveau", "vitesse", "intensite", "resistance", "bruit", "vibration", "longueur",
+    "diametre", "force", "puissance", "poids", "masse", "hauteur", "largeur", "angle",
+    "usure", "course", "serrage", "concentration", "ph", "humidite", "roughness",
+    "pressure", "torque", "clearance", "thickness", "speed", "flow", "voltage", "current",
+    "temperature", "level", "noise", "play",
+)
+
+
+def _affiner_nom_mesure(nom: str) -> str:
+    """Réduit le libellé d'une mesure à la grandeur mesurée."""
+    nom = re.split(r"[.;:•]", nom)[-1].strip()
+    mots = nom.split()
+    normalises = [_norm(m) for m in mots]
+    for i, mot in enumerate(normalises):
+        if any(mot.startswith(g) for g in GRANDEURS):
+            nom = " ".join(mots[i:])
+            break
+    else:
+        nom = " ".join(mots[-4:])
+    return nom.strip(" -'\"")
+
+
+def _nombre_mesure(txt: str) -> float:
+    return float(txt.replace(",", "."))
+
 
 def extraire_mesures(texte: str) -> list[Mesure]:
-    mesures: list[Mesure] = []
-    limite = None
-    m = RE_LIMITE.search(texte or "")
+    """Détecte les mesures et leurs seuils. Les seuils ne sont jamais inventés :
+    ils proviennent uniquement du texte du manuel."""
+    contenu = texte or ""
+    limite, limite_type = None, "min"
+    m = RE_LIMITE_MAXI.search(contenu)
     if m:
-        limite = float(m.group(1).replace(",", "."))
-    for nom, v1, v2, unite in RE_MESURE.findall(texte or ""):
-        nom_propre = nom.strip(" -•*\t").strip()
+        limite, limite_type = _nombre_mesure(m.group(1)), "max"
+    else:
+        m = RE_LIMITE_MINI.search(contenu)
+        if m:
+            limite, limite_type = _nombre_mesure(m.group(1)), "min"
+    m = RE_LIMITE.search(contenu)
+    if m and limite is None:
+        limite = _nombre_mesure(m.group(1))
+        contexte = _norm(contenu[max(0, m.start() - 40):m.end() + 20])
+        limite_type = "max" if any(x in contexte for x in ("maxi", "ne pas depasser",
+                                                           "au maximum")) else "min"
+
+    mesures: list[Mesure] = []
+    for nom, v1, v2, unite in RE_MESURE.findall(contenu):
+        nom_propre = re.sub(r"\s+", " ", nom.strip(" -•*\t.")).strip()
+        nom_propre = _affiner_nom_mesure(nom_propre)
         cle = _norm(nom_propre)
-        if cle.startswith(("limite", "valeur limite", "valeur", "duree", "frequence",
-                           "periodicite", "tolerance maxi")):
+        if (cle in MOTS_NON_MESURE_EXACTS
+                or any(cle.startswith(mot) for mot in MOTS_NON_MESURE_PREFIXES)
+                or len(nom_propre) < 3):
             continue
-        if len(nom_propre) < 3:
+        if cle.split()[-1] in ("de", "du", "des", "la", "le", "les", "a", "en", "et"):
+            nom_propre = " ".join(nom_propre.split()[:-1])
+            if len(nom_propre) < 3:
+                continue
+        v_a = _nombre_mesure(v1)
+        v_b = _nombre_mesure(v2) if v2 else None
+        mini, maxi = (v_a, v_b) if v_b is not None else (v_a, None)
+        mesures.append(Mesure(nom=nom_propre[0].upper() + nom_propre[1:], unite=unite,
+                              mini=mini, maxi=maxi, limite=limite, limite_type=limite_type))
+    # dédoublonnage par nom
+    vues, uniques = set(), []
+    for mesure in mesures:
+        cle = _norm(mesure.nom)
+        if cle in vues:
             continue
-        mini = float(v1.replace(",", "."))
-        maxi = float(v2.replace(",", ".")) if v2 else None
-        mesures.append(
-            Mesure(nom=nom_propre.capitalize(), unite=unite, mini=mini, maxi=maxi, limite=limite)
-        )
-    return mesures[:5]
+        vues.add(cle)
+        uniques.append(mesure)
+    return uniques[:5]
 
 
 RE_ETAPE = re.compile(r"^\s*(?:[-•*▪‣]|\d{1,2}[.)°]|[a-h][.)])\s+(.{3,})$")
 
 
+RE_ENUM_INLINE = re.compile(
+    r"(?<=[^\n])\s+(\d{1,2})[.)]\s+(?=[A-ZÀ-ÿ«\"])"
+)
+
+
+def _eclater_enumerations(texte: str) -> str:
+    """Place chaque « 1. … 2. … » d'une même ligne sur sa propre ligne.
+
+    Les plans de maintenance en tableau écrivent souvent toute la procédure dans
+    une cellule : « 1. Consigner la machine 2. Nettoyer les rouleaux ».
+    """
+    return RE_ENUM_INLINE.sub(lambda m: "\n" + m.group(1) + ". ", texte)
+
+
 def decouper_etapes(instructions: str) -> list[str]:
     """Transforme une procédure en étapes de checklist."""
     etapes: list[str] = []
-    for ligne in (instructions or "").splitlines():
+    for ligne in _eclater_enumerations(instructions or "").splitlines():
         ligne = ligne.strip()
         if not ligne:
             continue
@@ -326,6 +496,7 @@ def decouper_etapes(instructions: str) -> list[str]:
     resultat: list[str] = []
     for e in etapes:
         e = re.sub(r"\s+", " ", e).strip()
+        e = re.sub(r"[\s.;:-]+\d{1,2}[.)]?$", "", e).strip()
         if 3 < len(e) <= 300 and e.lower() not in (x.lower() for x in resultat):
             resultat.append(e[0].upper() + e[1:])
     return resultat[:30]
@@ -481,24 +652,127 @@ def analyser_paragraphes(pages: list[str]) -> list[TacheProposee]:
     return propositions
 
 
+
+
+# --------------------------------------------------------------------------- #
+# Mode « plan de maintenance » : tableau récapitulatif des opérations
+# --------------------------------------------------------------------------- #
+
+COLONNES = {
+    "numero": ("n", "n°", "no", "num", "numero", "code", "ref", "reference", "id", "item",
+               "fiche", "task no", "n° fiche", "n° maintenance", "n° op"),
+    "nom": ("operation", "operations", "designation", "libelle", "intitule", "tache", "taches",
+            "description", "travaux", "activite", "intervention", "maintenance", "task",
+            "activity", "work", "descrizione", "beschreibung", "descripcion"),
+    "frequence": ("frequence", "periodicite", "periode", "intervalle", "echeance", "frequency",
+                  "interval", "period", "frequenza", "haufigkeit", "frecuencia"),
+    "type": ("type", "nature", "categorie", "art"),
+    "duree": ("duree", "temps", "duration", "time", "durata", "dauer", "duracion"),
+    "personnel": ("personnel", "intervenant", "executant", "qui", "staff", "operateur"),
+    "materiel": ("materiel", "outillage", "outils", "equipement", "tools", "equipment"),
+    "etat": ("etat machine", "etat de la machine", "etat", "machine state", "condition"),
+    "epi": ("epi", "ppe", "protection"),
+    "instructions": ("instructions", "procedure", "mode operatoire", "methode", "observations",
+                     "commentaire", "remarques", "details"),
+}
+
+
+def _identifier_colonnes(entete: list[str]) -> dict[int, str]:
+    """Associe chaque colonne d'un tableau à un champ connu."""
+    correspondances: dict[int, str] = {}
+    for i, cellule in enumerate(entete):
+        cle = _norm(cellule).strip(" .:*#")
+        if not cle:
+            continue
+        for champ, variantes in COLONNES.items():
+            if champ in correspondances.values():
+                continue
+            if cle in variantes or any(cle.startswith(v) and len(v) > 3 for v in variantes):
+                correspondances[i] = champ
+                break
+    return correspondances
+
+
+def analyser_tableaux(tableaux_par_page: list[list]) -> list[TacheProposee]:
+    """Extrait les tâches d'un tableau « plan de maintenance » (cas très fréquent)."""
+    propositions: list[TacheProposee] = []
+    for num_page, tables in enumerate(tableaux_par_page or [], start=1):
+        for table in tables:
+            if len(table) < 2:
+                continue
+            colonnes = _identifier_colonnes(table[0])
+            champs = set(colonnes.values())
+            if "frequence" not in champs or not {"nom", "instructions"} & champs:
+                continue
+            for ligne in table[1:]:
+                valeurs = {colonnes[i]: (ligne[i] or "").strip()
+                           for i in colonnes if i < len(ligne)}
+                nom = valeurs.get("nom") or valeurs.get("instructions") or ""
+                freq_txt = valeurs.get("frequence", "")
+                if len(nom.strip()) < 3 or not freq_txt.strip():
+                    continue
+                if _norm(nom) in ("operation", "designation", "tache", "description"):
+                    continue  # ligne d'en-tête répétée
+                frequence = analyser_frequence(freq_txt)
+                instructions = valeurs.get("instructions", "")
+                etapes = decouper_etapes(instructions) if instructions else []
+                if not etapes:
+                    etapes = decouper_etapes(nom)
+                numero = (valeurs.get("numero") or "").strip(" .#") or None
+                proposee = TacheProposee(
+                    numero_fiche=numero if numero and any(c.isdigit() for c in numero) else None,
+                    nom=re.sub(r"\s+", " ", nom).strip()[:200],
+                    type_maintenance=valeurs.get("type") or deviner_type(nom + " " + instructions),
+                    frequence=frequence,
+                    duree_prevue=extraire_duree(valeurs.get("duree", "")),
+                    etat_machine_requis=valeurs.get("etat") or None,
+                    materiel=valeurs.get("materiel") or None,
+                    epi=valeurs.get("epi") or None,
+                    personnel=valeurs.get("personnel") or None,
+                    instructions=instructions or nom,
+                    page_source=num_page,
+                    etapes=etapes,
+                    mesures=extraire_mesures(f"{nom} {instructions}"),
+                )
+                proposee.confiance = 0.55 + (0.15 if frequence.valeur else 0) \
+                    + (0.1 if numero else 0) + (0.1 if instructions else 0)
+                propositions.append(proposee)
+    return propositions
+
 def analyser_manuel(chemin: str | Path) -> dict:
     """Analyse complète d'un manuel PDF : retourne les propositions de tâches."""
-    pages = extraire_texte_pdf(chemin)
-    return analyser_pages(pages)
+    extrait = extraire_pdf(chemin)
+    return analyser_pages(extrait["pages"], extrait["tableaux"])
 
 
-def analyser_pages(pages: list[str]) -> dict:
+def analyser_pages(pages: list[str], tableaux: list[list] | None = None) -> dict:
+    """Analyse le contenu d'un manuel (texte des pages + tableaux éventuels).
+
+    Trois stratégies sont essayées et la plus productive est retenue :
+      1. fiches de maintenance numérotées ;
+      2. tableau « plan de maintenance » (N° / opération / périodicité / durée) ;
+      3. paragraphes contenant une périodicité.
+    """
+    pages = nettoyer_pages(pages)
     diagnostic = _diagnostic(pages)
+
     fiches = decouper_fiches(pages)
-    propositions = [p for p in (analyser_fiche(f) for f in fiches) if p]
-    methode = "fiches"
-    if len(propositions) < 2:
-        secours = analyser_paragraphes(pages)
-        if len(secours) > len(propositions):
-            propositions = secours
-            methode = "paragraphes"
+    par_fiches = [p for p in (analyser_fiche(f) for f in fiches) if p]
+    par_tableaux = analyser_tableaux(tableaux or [])
+    par_paragraphes = analyser_paragraphes(pages) if len(par_fiches) < 2 else []
+
+    candidats = [
+        ("fiches", par_fiches),
+        ("tableau", par_tableaux),
+        ("paragraphes", par_paragraphes),
+    ]
+    methode, propositions = max(candidats, key=lambda c: (_score(c[1]), len(c[1])))
+    if not propositions:
+        methode = "aucune"
+
     propositions = _dedoublonner(propositions)
     diagnostic["nb_fiches_detectees"] = len(fiches)
+    diagnostic["par_methode"] = {nom: len(liste) for nom, liste in candidats}
     return {
         "nb_pages": len(pages),
         "methode": methode,
@@ -506,6 +780,15 @@ def analyser_pages(pages: list[str]) -> dict:
         "taches": [p.to_dict() for p in propositions],
         "diagnostic": diagnostic,
     }
+
+
+def _score(propositions: list[TacheProposee]) -> float:
+    """Qualité globale d'un jeu de propositions (nombre pondéré par la confiance)."""
+    if not propositions:
+        return 0.0
+    avec_frequence = sum(1 for p in propositions if p.frequence.valeur or p.frequence.condition)
+    confiance = sum(p.confiance for p in propositions) / len(propositions)
+    return avec_frequence * (0.5 + confiance)
 
 
 def _diagnostic(pages: list[str]) -> dict:

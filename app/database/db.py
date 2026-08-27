@@ -35,7 +35,20 @@ def init_db() -> None:
     conn = get_connection()
     conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
     conn.commit()
+    _migrer()
     _creer_donnees_initiales()
+
+
+def _migrer() -> None:
+    """Migrations légères : ajout des colonnes manquantes sur une base existante."""
+    ajouts = {
+        "etapes": [("mesure_limite_type", "TEXT DEFAULT 'min'")],
+    }
+    for table, colonnes in ajouts.items():
+        existantes = {r["name"] for r in query(f"PRAGMA table_info({table})")}
+        for nom, definition in colonnes:
+            if nom not in existantes:
+                execute(f"ALTER TABLE {table} ADD COLUMN {nom} {definition}")
 
 
 def query(sql: str, params: Iterable[Any] = ()) -> list[dict]:

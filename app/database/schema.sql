@@ -108,7 +108,8 @@ CREATE TABLE IF NOT EXISTS etapes (
     mesure_unite TEXT,                   -- µm
     mesure_min REAL,
     mesure_max REAL,
-    mesure_limite REAL
+    mesure_limite REAL,
+    mesure_limite_type TEXT DEFAULT 'min'   -- min : valeur >= limite ; max : valeur <= limite
 );
 
 -- Planning : occurrences planifiées d'une tâche

@@ -91,6 +91,7 @@ source .venv/bin/activate           # Windows : .venv\Scripts\activate
 pip install -r requirements.txt
 
 python -m outils.generer_manuel_exemple   # manuel PDF de test (MASTER 400.0)
+python -m outils.generer_manuels_test     # 4 manuels de test (tableau, fiches, anglais, scanné)
 python -m outils.donnees_demo             # jeu de démonstration (facultatif)
 
 python main.py                            # lance l'application
@@ -208,3 +209,6 @@ anomalie → historique → rapports → exports PDF → sauvegarde.
 - [`docs/GUIDE_UTILISATEUR.md`](docs/GUIDE_UTILISATEUR.md) — mode d'emploi en français
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — architecture technique, base de données, API
 - [`docs/exemples/manuel_master_400.pdf`](docs/exemples/) — manuel de test généré par `outils/generer_manuel_exemple.py`
+- `docs/exemples/plan_maintenance_tableau.pdf`, `manuel_fiches_bruit.pdf`, `manuel_anglais.pdf`,
+  `manuel_scanne.pdf` — jeux d'essai de l'analyseur générés par `outils/generer_manuels_test.py`
+  (plan en tableau, fiches avec en-têtes/pieds de page répétés, manuel anglais, PDF scanné sans texte)

@@ -1047,12 +1047,16 @@ async function ouvrirIntervention(interventionId) {
         <div class="num">${c.ordre}</div>
         <div class="corps">
           <div>${h(c.description)}</div>
-          ${c.mesure_nom ? `<div class="mini" style="margin-top:5px">
+          ${c.mesure_nom ? `<div class="mini" style="margin-top:5px"
+              data-min="${c.mesure_min ?? ""}" data-max="${c.mesure_max ?? ""}"
+              data-limite="${c.mesure_limite ?? ""}" data-limite-type="${c.mesure_limite_type || "min"}">
             Mesure : <b>${h(c.mesure_nom)}</b>
             ${c.mesure_min != null ? ` — référence ${c.mesure_min}${c.mesure_max != null ? "–" + c.mesure_max : ""} ${h(c.mesure_unite || "")}` : ""}
-            ${c.mesure_limite != null ? ` — limite ${c.mesure_limite} ${h(c.mesure_unite || "")}` : ""}
+            ${c.mesure_limite != null ? ` — limite ${c.mesure_limite_type === "max" ? "maxi" : "mini"} ${c.mesure_limite} ${h(c.mesure_unite || "")}` : ""}
+            <span class="mini" style="opacity:.7">(seuils issus du manuel)</span>
             <input type="number" step="0.01" class="valeur-mesuree" placeholder="valeur mesurée"
               value="${c.valeur_mesuree ?? ""}" style="max-width:170px;display:inline-block;margin:4px 0 0">
+            <span class="evaluation-mesure"></span>
             </div>` : ""}
           <input type="text" class="commentaire-etape" placeholder="Commentaire (facultatif)"
             value="${h(c.commentaire || "")}" style="margin:6px 0 0">
@@ -1094,6 +1098,39 @@ async function ouvrirIntervention(interventionId) {
       return false;
     } },
   ], true);
+
+  // Évaluation immédiate des mesures par rapport aux seuils du manuel
+  $$(".valeur-mesuree", fond).forEach(input => {
+    const bloc = input.closest("[data-limite-type]");
+    const badge = $(".evaluation-mesure", bloc);
+    const nombre = (v) => (v === "" || v == null ? null : parseFloat(v));
+    const evaluer = () => {
+      const valeur = nombre(input.value);
+      const min = nombre(bloc.dataset.min), max = nombre(bloc.dataset.max);
+      const limite = nombre(bloc.dataset.limite), type = bloc.dataset.limiteType;
+      if (valeur == null || isNaN(valeur)) { badge.textContent = ""; return; }
+      let texte = "", couleur = "";
+      if (limite != null && ((type === "max" && valeur > limite) ||
+                             (type !== "max" && valeur < limite))) {
+        texte = " ⛔ hors limite"; couleur = "#c0392b";
+      } else if (min != null && max != null && (valeur < min || valeur > max)) {
+        texte = " ⚠️ hors plage de référence"; couleur = "#e67e22";
+      } else {
+        texte = " ✅ conforme"; couleur = "#27ae60";
+      }
+      badge.textContent = texte;
+      badge.style.color = couleur;
+      badge.style.fontWeight = "600";
+      // Bascule automatique de l'état de l'étape en cas de dépassement de limite
+      if (texte.includes("hors limite")) {
+        const parent = input.closest(".etape-check");
+        const btn = $$(".btn-etat", parent).find(b => b.dataset.etat === "anomalie");
+        if (btn && !$$(".btn-etat", parent).some(b => b.className.includes("actif-"))) btn.click();
+      }
+    };
+    input.oninput = evaluer;
+    evaluer();
+  });
 
   $$(".btn-etat", fond).forEach(btn => {
     btn.onclick = () => {

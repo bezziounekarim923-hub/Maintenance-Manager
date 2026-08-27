@@ -136,6 +136,7 @@ def enregistrer_propositions(manuel_id: int, machine_id: int, taches: list[dict]
                 "mesure_nom": m["nom"], "mesure_unite": m.get("unite"),
                 "mesure_min": m.get("mini"), "mesure_max": m.get("maxi"),
                 "mesure_limite": m.get("limite"),
+                "mesure_limite_type": m.get("limite_type", "min"),
             })
         ids.append(creer_tache(donnees, etapes, utilisateur_id))
     db.journaliser("manuel", manuel_id, "extraction_taches", f"{len(ids)} tâches", utilisateur_id)

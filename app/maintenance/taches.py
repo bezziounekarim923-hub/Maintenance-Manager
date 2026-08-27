@@ -41,17 +41,19 @@ def enregistrer_etapes(tache_id: int, etapes: list) -> None:
     lignes = []
     for i, etape in enumerate(etapes, start=1):
         if isinstance(etape, str):
-            lignes.append((tache_id, i, etape, None, None, None, None, None))
+            lignes.append((tache_id, i, etape, None, None, None, None, None, "min"))
         else:
             lignes.append((
                 tache_id, etape.get("ordre", i), etape.get("description", ""),
                 etape.get("mesure_nom"), etape.get("mesure_unite"),
                 etape.get("mesure_min"), etape.get("mesure_max"), etape.get("mesure_limite"),
+                etape.get("mesure_limite_type") or "min",
             ))
     if lignes:
         db.executemany(
             "INSERT INTO etapes (tache_id, ordre, description, mesure_nom, mesure_unite,"
-            " mesure_min, mesure_max, mesure_limite) VALUES (?,?,?,?,?,?,?,?)", lignes
+            " mesure_min, mesure_max, mesure_limite, mesure_limite_type)"
+            " VALUES (?,?,?,?,?,?,?,?,?)", lignes
         )
 
 

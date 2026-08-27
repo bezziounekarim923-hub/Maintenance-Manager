@@ -21,6 +21,7 @@ def generer_checklist(tache_id: int) -> list[dict]:
         "mesure_nom": e["mesure_nom"], "mesure_unite": e["mesure_unite"],
         "mesure_min": e["mesure_min"], "mesure_max": e["mesure_max"],
         "mesure_limite": e["mesure_limite"],
+        "mesure_limite_type": e.get("mesure_limite_type") or "min",
     } for e in etapes]
     if not any("securite" in (c["description"] or "").lower() for c in checklist):
         checklist.insert(0, {"ordre": 0, "etape_id": None,
@@ -33,21 +34,36 @@ def generer_checklist(tache_id: int) -> list[dict]:
 
 
 def evaluer_mesure(valeur: float | None, mini: float | None, maxi: float | None,
-                   limite: float | None) -> str | None:
-    """Évalue une mesure par rapport aux seuils *issus du manuel* (jamais inventés)."""
+                   limite: float | None, limite_type: str = "min") -> str | None:
+    """Évalue une mesure par rapport aux seuils *issus du manuel* (jamais inventés).
+
+    Retourne :
+      - ``"conforme"``    : valeur dans la plage nominale et dans la limite ;
+      - ``"hors_plage"``  : hors de la plage nominale mais limite d'usure respectée
+        (intervention conforme avec observation) ;
+      - ``"hors_limite"`` : limite d'usure/de sécurité franchie -> non conforme ;
+      - ``None``          : aucune valeur saisie ou aucun seuil connu dans le manuel.
+
+    Conventions de limite : « min » = la valeur ne doit pas descendre en dessous
+    (épaisseur, rugosité) ; « max » = la valeur ne doit pas dépasser (jeu, température).
+    """
     if valeur is None:
         return None
-    if limite is not None and mini is not None and maxi is None and valeur < limite:
-        return "hors_limite"
+    if limite is not None:
+        if limite_type == "max" and valeur > limite:
+            return "hors_limite"
+        if limite_type == "min" and valeur < limite:
+            return "hors_limite"
     if mini is not None and maxi is not None:
         if mini <= valeur <= maxi:
-            return "ok"
-        if limite is not None:
-            return "ok" if valeur >= limite else "hors_limite"
-        return "hors_limite"
-    if limite is not None:
-        return "ok" if valeur >= limite else "hors_limite"
-    return None
+            return "conforme"
+        return "hors_plage" if limite is not None else "hors_limite"
+    if mini is not None and maxi is None:
+        if limite is None:
+            # Une seule valeur de référence, sans limite : simple information
+            return None
+        return "conforme"
+    return "conforme" if limite is not None else None
 
 
 def demarrer_intervention(planning_id: int, intervenant_id: int | None) -> int:
@@ -85,8 +101,8 @@ def get_intervention(intervention_id: int) -> dict | None:
     if not inter:
         return None
     inter["checklist"] = db.query(
-        "SELECT c.*, e.mesure_nom, e.mesure_unite, e.mesure_min, e.mesure_max, e.mesure_limite"
-        " FROM checklist_resultats c LEFT JOIN etapes e ON e.id = c.etape_id"
+        "SELECT c.*, e.mesure_nom, e.mesure_unite, e.mesure_min, e.mesure_max, e.mesure_limite,"
+        " e.mesure_limite_type FROM checklist_resultats c LEFT JOIN etapes e ON e.id = c.etape_id"
         " WHERE c.intervention_id = ? ORDER BY c.ordre", (intervention_id,))
     inter["photos"] = db.query(
         "SELECT * FROM pieces_jointes WHERE type_parent='intervention' AND parent_id = ?",
@@ -99,12 +115,14 @@ def get_intervention(intervention_id: int) -> dict | None:
 def enregistrer_checklist(intervention_id: int, resultats: list[dict]) -> None:
     for r in resultats:
         mesure = db.query_one(
-            "SELECT e.mesure_min, e.mesure_max, e.mesure_limite FROM checklist_resultats c"
-            " LEFT JOIN etapes e ON e.id = c.etape_id WHERE c.id = ?", (r["id"],)) or {}
+            "SELECT e.mesure_min, e.mesure_max, e.mesure_limite, e.mesure_limite_type"
+            " FROM checklist_resultats c LEFT JOIN etapes e ON e.id = c.etape_id"
+            " WHERE c.id = ?", (r["id"],)) or {}
         valeur = r.get("valeur_mesuree")
         valeur = float(valeur) if valeur not in (None, "") else None
         resultat_mesure = evaluer_mesure(
-            valeur, mesure.get("mesure_min"), mesure.get("mesure_max"), mesure.get("mesure_limite"))
+            valeur, mesure.get("mesure_min"), mesure.get("mesure_max"),
+            mesure.get("mesure_limite"), mesure.get("mesure_limite_type") or "min")
         db.execute(
             "UPDATE checklist_resultats SET etat=?, valeur_mesuree=?, resultat_mesure=?,"
             " commentaire=? WHERE id = ? AND intervention_id = ?",
@@ -125,7 +143,10 @@ def cloturer_intervention(intervention_id: int, donnees: dict,
                       (intervention_id,))
     resultat = donnees.get("resultat")
     if not resultat:
-        if any(l["etat"] == "anomalie" or l["resultat_mesure"] == "hors_limite" for l in lignes):
+        if any(l["resultat_mesure"] == "hors_limite" for l in lignes):
+            resultat = "non_conforme"
+        elif any(l["etat"] == "anomalie" or l["resultat_mesure"] == "hors_plage"
+                 for l in lignes):
             resultat = "conforme_observation"
         elif lignes and all(l["etat"] == "realisee" for l in lignes):
             resultat = "conforme"
