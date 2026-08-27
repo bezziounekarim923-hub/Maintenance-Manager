@@ -348,9 +348,11 @@ def fichier_manuel(manuel_id: int, page: int | None = None,
 
 
 @app.post("/api/manuels/{manuel_id}/analyser")
-def analyser_manuel(manuel_id: int, u: dict = Depends(exiger("manuels"))):
+def analyser_manuel(manuel_id: int, langue: str = "fr",
+                    u: dict = Depends(exiger("manuels"))):
+    """Analyse le manuel. `langue` sélectionne la version d'un manuel multilingue."""
     try:
-        return manuels_mod.analyser(manuel_id)
+        return manuels_mod.analyser(manuel_id, langue)
     except FileNotFoundError as e:
         raise HTTPException(404, str(e))
 

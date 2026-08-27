@@ -807,12 +807,18 @@ async function supprimerManuel(id) {
 }
 
 let PROPOSITIONS = [];
-async function analyserManuel(manuelId) {
+const NOMS_LANGUES = { fr: "français", it: "italien", en: "anglais", de: "allemand",
+  es: "espagnol", pt: "portugais", nl: "néerlandais" };
+
+async function analyserManuel(manuelId, langue = "fr") {
   const fond = ouvrirModale("🔍 Analyse du manuel en cours…",
-    '<div class="chargement">Extraction du texte, détection des fiches et des fréquences…</div>',
+    '<div class="chargement">Extraction du texte, détection des fiches et des fréquences…<br>'
+    + 'Sur un gros manuel (plusieurs centaines de pages), comptez quelques minutes.</div>',
     [], true);
   let resultat;
-  try { resultat = await api(`/api/manuels/${manuelId}/analyser`, { method: "POST" }); }
+  try {
+    resultat = await api(`/api/manuels/${manuelId}/analyser?langue=${langue}`, { method: "POST" });
+  }
   catch (e) { fond.remove(); return; }
   fond.remove();
   PROPOSITIONS = resultat.taches;
@@ -837,6 +843,14 @@ async function analyserManuel(manuelId) {
       <b>ℹ️ ${h(diag.message)}</b></div>` : "";
   ouvrirModale(`Tâches détectées — ${resultat.nb_taches} proposition(s)`, `
     ${bloc_diag}${conseil}
+    ${diag.bilingue ? `<div class="encadre-securite">
+      🌍 <b>Manuel multilingue</b> — langues présentes :
+      ${(diag.langues_presentes || []).map(l => h(NOMS_LANGUES[l] || l)).join(", ")}.
+      Version exploitée : <b>${h(NOMS_LANGUES[diag.langue_retenue] || diag.langue_retenue)}</b>.
+      ${(diag.langues_presentes || []).filter(l => l !== diag.langue_retenue).map(l =>
+        `<button class="petit" onclick="fermerModales();analyserManuel(${manuelId}, '${l}')">
+           Analyser la version ${h(NOMS_LANGUES[l] || l)}</button>`).join(" ")}
+      </div>` : ""}
     <p class="mini">Analyse de ${resultat.nb_pages} page(s) — langue détectée :
       <b>${h(resultat.langue || "—")}</b> — mise(s) en page reconnue(s) :
       ${h((resultat.methodes || [resultat.methode]).join(" + "))}

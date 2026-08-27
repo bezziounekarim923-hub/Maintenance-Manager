@@ -414,3 +414,101 @@ def test_titre_de_rubrique_vs_phrase():
     assert _entete_periodique("Annuellement") is not None
     assert _entete_periodique("La lubrification doit être effectuée toutes les 500 heures.") is None
     assert _entete_periodique("Fréquence : hebdomadaire") is None   # champ d'une fiche
+
+
+# --------------------------------------------------------------------------- #
+# Manuel bilingue IT/FR (cas Fosber) — §8
+# --------------------------------------------------------------------------- #
+
+
+def test_manuel_bilingue_italien_francais(tmp_path, monkeypatch):
+    """« IT Manutenzione Nr. 289 FR Fiche de maintenance N° 289 ».
+
+    Cas réel : le préfixe de langue empêchait toute détection de fiche (0 sur 181),
+    et le nettoyage des en-têtes répétés supprimait en plus la ligne de titre.
+    """
+    from app.manuals import analyzer
+    from outils import generer_manuels_test as g
+
+    monkeypatch.setattr(g, "DOSSIER", tmp_path)
+    chemin = g.manuel_bilingue()
+    r = analyzer.analyser_manuel(chemin)
+
+    assert r["diagnostic"]["bilingue"] is True
+    assert set(r["diagnostic"]["langues_presentes"]) == {"fr", "it"}
+    assert r["diagnostic"]["langue_retenue"] == "fr"
+    assert r["methode"] == "fiches"
+    assert r["diagnostic"]["nb_fiches_detectees"] == 4
+    assert r["nb_taches"] == 4
+
+    par_numero = {t["numero_fiche"]: t for t in r["taches"]}
+    assert set(par_numero) == {"289", "290", "291", "292"}
+
+    fiche = par_numero["289"]
+    # Intitulé en français, recollé malgré le repli de ligne, sans mot italien
+    assert fiche["nom"] == "Lubrification de la chaîne de transmission"
+    assert "Lubrificazione" not in str(fiche)
+    assert (fiche["frequence_type"], fiche["frequence_valeur"],
+            fiche["frequence_unite"]) == ("compteur", 500, "heures")
+    assert fiche["type_maintenance"] == "Lubrification"
+    assert fiche["epi"] == "Gants, lunettes"
+    assert fiche["etat_machine_requis"] == "Machine à l'arrêt et consignée"
+    assert fiche["duree_prevue"] == 30
+    assert len(fiche["etapes"]) == 4
+    assert fiche["etapes"][0] == "Arrêter la machine"
+    assert fiche["confiance"] >= 0.9
+
+    assert par_numero["291"]["frequence_valeur"] == 7      # settimanalmente / hebdomadaire
+    assert par_numero["292"]["type_maintenance"] == "Remplacement"
+
+
+def test_manuel_bilingue_version_italienne(tmp_path, monkeypatch):
+    """L'agent des méthodes peut exploiter l'autre version du manuel."""
+    from app.manuals import analyzer
+    from outils import generer_manuels_test as g
+
+    monkeypatch.setattr(g, "DOSSIER", tmp_path)
+    r = analyzer.analyser_manuel(g.manuel_bilingue(), langue_preferee="it")
+
+    assert r["diagnostic"]["langue_retenue"] == "it"
+    assert r["nb_taches"] == 4
+    noms = [t["nom"] for t in r["taches"]]
+    assert any("Lubrificazione" in n for n in noms)
+    assert not any("Lubrification de la" in n for n in noms)
+
+
+def test_separation_des_langues_sur_une_ligne():
+    from app.manuals.langues import codes_du_document, est_bilingue, separer_langues
+
+    ligne = "IT Frequenza: ogni 6 mesi FR Fréquence : tous les 6 mois"
+    assert separer_langues(ligne, {"IT", "FR"}) == [
+        ("it", "Frequenza: ogni 6 mesi"), ("fr", "Fréquence : tous les 6 mois")]
+
+    # « de » minuscule est une préposition française, pas un marqueur de langue
+    assert separer_langues("Fiche de maintenance N° 289") == []
+    pages_fr = ["MANUEL DE MAINTENANCE\nFiche de maintenance N° 12\nEntretien de la machine"]
+    assert codes_du_document(pages_fr) == set()
+    assert est_bilingue(pages_fr)[0] is False
+
+
+def test_entete_de_fiche_avec_prefixe_de_langue():
+    from app.manuals.analyzer import RE_FICHE, _est_entete_de_fiche
+
+    assert _est_entete_de_fiche("IT Manutenzione Nr. 289")
+    assert _est_entete_de_fiche("FR Fiche de maintenance N° 289")
+    assert RE_FICHE.match("IT Manutenzione Nr. 289").group(1) == "289"
+    assert _est_entete_de_fiche("Maintenance N° 47 — Graissage")
+
+
+def test_entete_de_fiche_non_supprime_par_le_nettoyage():
+    """L'en-tête de fiche revient à chaque page : il ne doit pas être pris pour
+    un en-tête de document et supprimé (bug à l'origine des 0 fiche sur 181)."""
+    from app.manuals.analyzer import nettoyer_pages
+
+    pages = [f"USINE — Manuel MASTER\nIT Manutenzione Nr. {n} FR Fiche de maintenance N° {n}\n"
+             f"IT Frequenza: ogni 6 mesi FR Fréquence : tous les 6 mois\nPage {i + 1}/4"
+             for i, n in enumerate((10, 11, 12, 13))]
+    nettoyees = nettoyer_pages(pages)
+
+    assert all("Manuel MASTER" not in p for p in nettoyees)      # en-tête réellement répété
+    assert sum("Fiche de maintenance N°" in p for p in nettoyees) == 4

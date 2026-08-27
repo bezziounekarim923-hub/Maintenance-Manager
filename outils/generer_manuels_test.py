@@ -443,6 +443,98 @@ def manuel_grille_fr() -> Path:
     return chemin
 
 
+# --------------------------------------------------------------------------- #
+# 8. Manuel bilingue IT/FR (mise en page Fosber : chaque ligne porte les deux langues)
+# --------------------------------------------------------------------------- #
+
+FICHES_BILINGUES = [
+    {"numero": 289,
+     "it": "Lubrificazione della catena di trasmissione",
+     "fr": "Lubrification de la chaîne de transmission",
+     "freq_it": "ogni 500 ore di funzionamento", "freq_fr": "toutes les 500 heures",
+     "type_it": "Lubrificazione", "type_fr": "Lubrification",
+     "etat_it": "Macchina ferma e sezionata", "etat_fr": "Machine à l'arrêt et consignée",
+     "epi_it": "Guanti, occhiali", "epi_fr": "Gants, lunettes",
+     "duree_it": "1 operatore / 30 min", "duree_fr": "1 opérateur / 30 min",
+     "etapes": [("Arrestare la macchina", "Arrêter la machine"),
+                ("Pulire la catena con un panno", "Nettoyer la chaîne avec un chiffon"),
+                ("Applicare il grasso NLGI 2", "Appliquer la graisse NLGI 2"),
+                ("Verificare la tensione: freccia max 12 mm",
+                 "Contrôler la tension : flèche maxi 12 mm")]},
+    {"numero": 290,
+     "it": "Controllo del livello olio del riduttore",
+     "fr": "Contrôle du niveau d'huile du réducteur",
+     "freq_it": "ogni 6 mesi", "freq_fr": "tous les 6 mois",
+     "type_it": "Controllo", "type_fr": "Contrôle",
+     "etat_it": "Macchina ferma", "etat_fr": "Machine à l'arrêt",
+     "epi_it": "Guanti", "epi_fr": "Gants",
+     "duree_it": "1 operatore / 20 min", "duree_fr": "1 opérateur / 20 min",
+     "etapes": [("Attendere il raffreddamento", "Attendre le refroidissement"),
+                ("Svitare il tappo di livello", "Dévisser le bouchon de niveau"),
+                ("Verificare il livello tra 18 e 22 mm",
+                 "Contrôler le niveau entre 18 et 22 mm"),
+                ("Rabboccare con olio ISO VG 220", "Compléter avec de l'huile ISO VG 220")]},
+    {"numero": 291,
+     "it": "Pulizia dei filtri dell'impianto pneumatico",
+     "fr": "Nettoyage des filtres du circuit pneumatique",
+     "freq_it": "settimanalmente", "freq_fr": "hebdomadaire",
+     "type_it": "Pulizia", "type_fr": "Nettoyage",
+     "etat_it": "Impianto depressurizzato", "etat_fr": "Circuit dépressurisé",
+     "epi_it": "Occhiali, guanti", "epi_fr": "Lunettes, gants",
+     "duree_it": "1 operatore / 15 min", "duree_fr": "1 opérateur / 15 min",
+     "etapes": [("Scaricare la pressione residua", "Purger la pression résiduelle"),
+                ("Smontare la cartuccia filtrante", "Démonter la cartouche filtrante"),
+                ("Soffiare con aria compressa a 6 bar",
+                 "Souffler à l'air comprimé à 6 bar maxi"),
+                ("Rimontare e verificare le perdite",
+                 "Remonter et contrôler l'absence de fuite")]},
+    {"numero": 292,
+     "it": "Sostituzione delle cinghie trapezoidali",
+     "fr": "Remplacement des courroies trapézoïdales",
+     "freq_it": "ogni 12 mesi", "freq_fr": "tous les 12 mois",
+     "type_it": "Sostituzione", "type_fr": "Remplacement",
+     "etat_it": "Macchina consegnata", "etat_fr": "Machine consignée",
+     "epi_it": "Guanti", "epi_fr": "Gants",
+     "duree_it": "2 operatori / 90 min", "duree_fr": "2 opérateurs / 90 min",
+     "etapes": [("Allentare il tenditore", "Desserrer le tendeur"),
+                ("Rimuovere le cinghie usurate", "Déposer les courroies usées"),
+                ("Montare le cinghie nuove", "Monter les courroies neuves"),
+                ("Ritensionare a 55 Hz", "Retendre à 55 Hz")]},
+]
+
+
+def manuel_bilingue() -> Path:
+    """Fiches numérotées dont chaque ligne porte l'italien puis le français.
+
+    C'est la mise en page des manuels Fosber : « IT Manutenzione Nr. 289
+    FR Fiche de maintenance N° 289 ». Le préfixe de langue empêchait toute
+    détection des fiches.
+    """
+    doc, chemin = _document("manuel_bilingue_itfr.pdf", "Manuale / Manuel bilingue")
+    el = [Paragraph("IT MANUALE DI MANUTENZIONE FR MANUEL DE MAINTENANCE", TITRE),
+          Paragraph("IT Linea ondulatore FR Ligne onduleuse", NORMAL),
+          PageBreak()]
+    for f in FICHES_BILINGUES:
+        el.append(Paragraph(
+            f"IT Manutenzione Nr. {f['numero']} FR Fiche de maintenance N° {f['numero']}", H1))
+        el.append(Paragraph(f"IT {f['it']} FR {f['fr']}", H1))
+        el.append(Paragraph(f"IT Frequenza: {f['freq_it']} FR Fréquence : {f['freq_fr']}", NORMAL))
+        el.append(Paragraph(
+            f"IT Tipo di manutenzione: {f['type_it']} FR Type de maintenance : {f['type_fr']}",
+            NORMAL))
+        el.append(Paragraph(f"IT Stato macchina: {f['etat_it']} FR État de la machine : "
+                            f"{f['etat_fr']}", NORMAL))
+        el.append(Paragraph(f"IT DPI: {f['epi_it']} FR EPI : {f['epi_fr']}", NORMAL))
+        el.append(Paragraph(f"IT Personale: {f['duree_it']} FR Personnel / durée : "
+                            f"{f['duree_fr']}", NORMAL))
+        el.append(Paragraph("IT Istruzioni: FR Instructions :", NORMAL))
+        for i, (it, fr) in enumerate(f["etapes"], start=1):
+            el.append(Paragraph(f"IT {i} {it} FR {i}. {fr}", NORMAL))
+        el.append(PageBreak())
+    doc.build(el)
+    return chemin
+
+
 def generer_tous() -> dict[str, Path]:
     resultats = {
         "plan_tableau": plan_tableau(),
@@ -452,6 +544,7 @@ def generer_tous() -> dict[str, Path]:
         "italien": manuel_italien(),
         "rubriques_fr": manuel_rubriques_fr(),
         "grille_fr": manuel_grille_fr(),
+        "bilingue": manuel_bilingue(),
     }
     return resultats
 

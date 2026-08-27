@@ -88,12 +88,15 @@ def supprimer_manuel(manuel_id: int, utilisateur_id: int | None = None) -> None:
     db.journaliser("manuel", manuel_id, "suppression", "", utilisateur_id)
 
 
-def analyser(manuel_id: int) -> dict:
-    """Analyse le PDF et retourne les propositions (sans écrire en base)."""
+def analyser(manuel_id: int, langue: str = "fr") -> dict:
+    """Analyse le PDF et retourne les propositions (sans écrire en base).
+
+    `langue` : version à exploiter dans un manuel multilingue (fr par défaut).
+    """
     chemin = chemin_manuel(manuel_id)
     if not chemin:
         raise FileNotFoundError("Fichier du manuel introuvable")
-    resultat = analyser_manuel(chemin)
+    resultat = analyser_manuel(chemin, langue)
     resultat["manuel_id"] = manuel_id
     return resultat
 

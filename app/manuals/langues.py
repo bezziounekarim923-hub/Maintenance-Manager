@@ -271,3 +271,106 @@ def est_ligne_etape(ligne: str) -> bool:
         return False
     reste = sans_accents(re.sub(r"^\s*(?:\d{1,2}|[a-z])\s*[.)\-–]?\s+", "", l))
     return bool(reste) and (reste.split()[0] in VERBES_PROCEDURE or len(l) > 40)
+
+
+# --------------------------------------------------------------------------- #
+# Manuels bilingues : « IT Manutenzione Nr. 289 FR Fiche de maintenance N° 289 »
+# --------------------------------------------------------------------------- #
+
+# Codes de langue utilisés comme marqueurs de colonne. Ils ne sont reconnus qu'en
+# MAJUSCULES : « de » minuscule est une préposition française, pas de l'allemand.
+MARQUEURS_LANGUE = {
+    "IT": "it", "ITA": "it", "FR": "fr", "FRA": "fr", "EN": "en", "ENG": "en",
+    "GB": "en", "UK": "en", "US": "en", "DE": "de", "DEU": "de", "GER": "de",
+    "ES": "es", "ESP": "es", "PT": "pt", "NL": "nl",
+}
+
+RE_MARQUEUR = re.compile(
+    r"(?:(?<=^)|(?<=[\s|(\[/]))(" + "|".join(sorted(MARQUEURS_LANGUE, key=len, reverse=True))
+    + r")[\s:.\-–—)\]]+(?=\S)")
+
+
+def codes_du_document(pages: list[str], minimum: int = 3) -> set[str]:
+    """Repère les codes de langue réellement utilisés comme marqueurs de colonne.
+
+    On ne se fie pas à une liste théorique : un code n'est retenu que s'il ouvre
+    plusieurs lignes du document (ou s'il accompagne systématiquement un code déjà
+    retenu sur la même ligne). « DE » dans « MANUEL DE MAINTENANCE » est ainsi ignoré.
+    """
+    debuts: dict[str, int] = {}
+    milieux: dict[str, int] = {}
+    for texte in pages:
+        for ligne in (texte or "").splitlines():
+            trouves = list(RE_MARQUEUR.finditer(ligne))
+            for i, m in enumerate(trouves):
+                cible = debuts if (i == 0 and m.start() == 0) else milieux
+                cible[m.group(1)] = cible.get(m.group(1), 0) + 1
+    retenus = {c for c, n in debuts.items() if n >= minimum}
+    if retenus:
+        retenus |= {c for c, n in milieux.items() if n >= minimum}
+    return retenus
+
+
+def separer_langues(ligne: str, codes: set[str] | None = None) -> list[tuple[str, str]]:
+    """Découpe « IT Frequenza: ogni 6 mesi FR Fréquence : tous les 6 mois ».
+
+    Retourne [("it", "Frequenza: ogni 6 mesi"), ("fr", "Fréquence : tous les 6 mois")].
+    """
+    marqueurs = [m for m in RE_MARQUEUR.finditer(ligne or "")
+                 if codes is None or m.group(1) in codes]
+    if not marqueurs:
+        return []
+    segments: list[tuple[str, str]] = []
+    for i, m in enumerate(marqueurs):
+        fin = marqueurs[i + 1].start() if i + 1 < len(marqueurs) else len(ligne)
+        texte = ligne[m.end():fin].strip()
+        if texte:
+            segments.append((MARQUEURS_LANGUE[m.group(1)], texte))
+    return segments
+
+
+def est_bilingue(pages: list[str]) -> tuple[bool, list[str]]:
+    """Détecte un manuel à plusieurs langues entrelacées et liste les langues présentes."""
+    codes = codes_du_document(pages)
+    langues_presentes = sorted({MARQUEURS_LANGUE[c] for c in codes})
+    return (len(langues_presentes) >= 2, langues_presentes)
+
+
+def extraire_langue(pages: list[str], preferee: str = "fr") -> list[str]:
+    """Ne conserve que la langue voulue d'un manuel bilingue.
+
+    Les manuels Fosber alignent l'italien et le français sur la même ligne :
+    « IT Manutenzione Nr. 289 FR Fiche de maintenance N° 289 ». Sans ce filtrage,
+    aucun en-tête de fiche n'est reconnu et les intitulés mélangent les deux langues.
+    """
+    codes = codes_du_document(pages)
+    if not codes:
+        return pages
+    resultat: list[str] = []
+    for texte in pages:
+        lignes = (texte or "").splitlines()
+        analysees = [(l, separer_langues(l, codes)) for l in lignes]
+        gardees: list[str] = []
+        for i, (ligne, segments) in enumerate(analysees):
+            if not segments:
+                # Ligne sans marqueur : le plus souvent la fin d'un intitulé replié
+                # par la mise en page (« … de la chaîne de » / « transmission »).
+                nue = ligne.strip()
+                if (gardees and nue and nue[:1].islower() and len(nue) < 60
+                        and not gardees[-1].rstrip().endswith((":", ".", ";"))):
+                    gardees[-1] = f"{gardees[-1].rstrip()} {nue}"
+                else:
+                    gardees.append(ligne)
+                continue
+            choisi = [t for code, t in segments if code == preferee]
+            if choisi:
+                gardees.append(" ".join(choisi))
+                continue
+            # Ligne dans une autre langue : supprimée si la version préférée existe
+            # juste à côté, conservée sinon (mieux vaut l'italien que rien).
+            voisins = analysees[max(0, i - 3):i + 4]
+            if any(code == preferee for _, segs in voisins for code, _ in segs):
+                continue
+            gardees.append(" ".join(t for _, t in segments))
+        resultat.append("\n".join(gardees))
+    return resultat

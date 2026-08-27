@@ -144,14 +144,21 @@ def nettoyer_pages(pages: list[str]) -> list[str]:
         return re.sub(r"\d+", "#", ligne.strip()).lower()
 
     compteur: dict[str, int] = {}
+    gabarits_de_fiche: set[str] = set()
     for texte in pages:
         lignes = [l.strip() for l in (texte or "").splitlines() if l.strip()]
         for l in set(lignes[:3] + lignes[-3:]):
             if 3 <= len(l) <= 120:
                 cle = _gabarit(l)
                 compteur[cle] = compteur.get(cle, 0) + 1
+                # Un en-tête de fiche revient à chaque page : ce n'est pas un en-tête
+                # de document. Le test doit porter sur la ligne réelle, pas sur le
+                # gabarit, dont les numéros ont été masqués.
+                if _est_entete_de_fiche(l):
+                    gabarits_de_fiche.add(cle)
     seuil = max(2, int(len(pages) * 0.5))
-    repetees = {l for l, n in compteur.items() if n >= seuil and not RE_FICHE.match(l)}
+    repetees = {l for l, n in compteur.items()
+                if n >= seuil and l not in gabarits_de_fiche}
 
     nettoyees: list[str] = []
     for texte in pages:
@@ -188,18 +195,22 @@ def nb_pages_pdf(chemin: str | Path) -> int:
 # Détection des fiches
 # --------------------------------------------------------------------------- #
 
+# Un préfixe de langue peut subsister sur les manuels multilingues : « IT Manutenzione Nr. 12 »
+PREFIXE_LANGUE = r"(?:[\s|(\[]*(?:IT|ITA|FR|FRA|EN|ENG|GB|UK|US|DE|DEU|ES|ESP|PT|NL)[\s:.\-–—)\]]+)?"
+
 RE_FICHE = re.compile(
-    r"^\s*(?:fiche\s+(?:de\s+)?)?"
+    r"^\s*" + PREFIXE_LANGUE + r"(?:fiche\s+(?:de\s+)?)?"
     r"(?:maintenance|entretien|operation|op\.|intervention|tache|task|job|service|"
     r"manutenzione|wartung|mantenimiento)\s*"
     r"(?:n[°ºo]?\.?\s*|nr\.?\s*|num(?:ero|ber)?\s*\.?\s*|#\s*)?"
     r"(\d{1,5})\b[\s:.\-–—]*(.*)$",
     re.IGNORECASE,
 )
-RE_FICHE_COURT = re.compile(r"^\s*n[°ºo]\.?\s*(\d{1,5})\b[\s:.\-–—]*(.*)$", re.IGNORECASE)
+RE_FICHE_COURT = re.compile(
+    r"^\s*" + PREFIXE_LANGUE + r"n[°ºo]\.?\s*(\d{1,5})\b[\s:.\-–—]*(.*)$", re.IGNORECASE)
 RE_FICHE_MOT = re.compile(
-    r"^\s*(?:fiche|sheet|scheda|karte|ficha)\s*(?:n[°ºo]?\s*|#\s*)?(\d{1,5})\b[\s:.\-–—]*(.*)$",
-    re.IGNORECASE)
+    r"^\s*" + PREFIXE_LANGUE + r"(?:fiche|sheet|scheda|karte|ficha)\s*"
+    r"(?:n[°ºo]?\s*|#\s*)?(\d{1,5})\b[\s:.\-–—]*(.*)$", re.IGNORECASE)
 
 ETIQUETTES = {
     # français + anglais + italien + allemand + espagnol (manuels multilingues fréquents)
@@ -256,6 +267,7 @@ def _etiquette_de(ligne: str) -> tuple[str, str] | None:
     if len(gauche) > 60:
         return None
     cle = _norm(gauche).strip(" -–—*•\t")
+    cle = re.sub(r"^(?:it|ita|fr|fra|en|eng|gb|uk|us|de|deu|es|esp|pt|nl)\s+", "", cle)
     for champ, variantes in ETIQUETTES.items():
         for v in variantes:
             if cle == v or cle.startswith(v):
@@ -289,6 +301,12 @@ def decouper_fiches(pages: list[str]) -> list[dict]:
     if courante:
         fiches.append(courante)
     return fiches
+
+
+def _est_entete_de_fiche(ligne: str) -> bool:
+    """Vrai si la ligne ouvre une fiche de maintenance numérotée."""
+    return bool((RE_FICHE.match(ligne) or RE_FICHE_MOT.match(ligne)
+                 or RE_FICHE_COURT.match(ligne)) and _entete_plausible(ligne))
 
 
 def _entete_plausible(ligne: str) -> bool:
@@ -1053,13 +1071,14 @@ def analyser_grille(tableaux_par_page: list[list], pages: list[str]) -> list[Tac
     return propositions
 
 
-def analyser_manuel(chemin: str | Path) -> dict:
+def analyser_manuel(chemin: str | Path, langue_preferee: str = "fr") -> dict:
     """Analyse complète d'un manuel PDF : retourne les propositions de tâches."""
     extrait = extraire_pdf(chemin)
-    return analyser_pages(extrait["pages"], extrait["tableaux"])
+    return analyser_pages(extrait["pages"], extrait["tableaux"], langue_preferee)
 
 
-def analyser_pages(pages: list[str], tableaux: list[list] | None = None) -> dict:
+def analyser_pages(pages: list[str], tableaux: list[list] | None = None,
+                   langue_preferee: str = "fr") -> dict:
     """Analyse le contenu d'un manuel (texte des pages + tableaux éventuels).
 
     Trois stratégies sont essayées et la plus productive est retenue :
@@ -1068,7 +1087,20 @@ def analyser_pages(pages: list[str], tableaux: list[list] | None = None) -> dict
       3. paragraphes contenant une périodicité.
     """
     pages = nettoyer_pages(pages)
+
+    # Manuel multilingue : on ne garde qu'une langue, sinon aucun en-tête n'est
+    # reconnu et les intitulés proposés mélangent les deux versions (§8).
+    bilingue, langues_presentes = langues.est_bilingue(pages)
+    if bilingue:
+        retenue = langue_preferee if langue_preferee in langues_presentes else langues_presentes[0]
+        pages = langues.extraire_langue(pages, retenue)
+    else:
+        retenue = None
+
     diagnostic = _diagnostic(pages)
+    diagnostic["bilingue"] = bilingue
+    diagnostic["langues_presentes"] = langues_presentes
+    diagnostic["langue_retenue"] = retenue
 
     fiches = decouper_fiches(pages)
     candidats = [
