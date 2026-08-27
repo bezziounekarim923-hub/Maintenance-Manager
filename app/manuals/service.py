@@ -103,8 +103,18 @@ def enregistrer_propositions(manuel_id: int, machine_id: int, taches: list[dict]
     """Enregistre les tâches détectées avec le statut « proposée » (validation humaine requise)."""
     from app.maintenance.taches import creer_tache
 
+    from app.maintenance.frequences import analyser_frequence
+    from app.manuals.langues import normaliser_nombres_en_lettres
+
     ids: list[int] = []
     for t in taches:
+        # §9 : l'agent des méthodes peut corriger la périodicité avant enregistrement
+        saisie = (t.get("frequence_saisie") or "").strip()
+        if saisie:
+            f = analyser_frequence(normaliser_nombres_en_lettres(saisie))
+            t = {**t, "frequence_type": f.type, "frequence_valeur": f.valeur,
+                 "frequence_unite": f.unite, "frequence_texte": saisie,
+                 "condition_declenchement": f.condition, "origine_frequence": "methodes"}
         donnees = {
             "machine_id": machine_id, "manuel_id": manuel_id,
             "numero_fiche": t.get("numero_fiche"), "nom": t.get("nom", "Tâche sans nom"),

@@ -78,6 +78,16 @@ MOTS_CALENDAIRE = {
     "halbjahrlich": (6, "mois"), "semestral": (6, "mois"),
     "yearly": (12, "mois"), "annual": (12, "mois"), "annually": (12, "mois"),
     "annuale": (12, "mois"), "jahrlich": (12, "mois"), "anual": (12, "mois"),
+    # Adverbes (italien et espagnol : « settimanalmente », « diariamente »…)
+    "giornalmente": (1, "jours"), "quotidianamente": (1, "jours"), "diariamente": (1, "jours"),
+    "settimanalmente": (7, "jours"), "semanalmente": (7, "jours"),
+    "quindicinale": (15, "jours"), "quincenal": (15, "jours"),
+    "mensilmente": (1, "mois"), "mensualmente": (1, "mois"),
+    "bimestrale": (2, "mois"), "bimestral": (2, "mois"),
+    "quadrimestrale": (4, "mois"),
+    "trimestralmente": (3, "mois"), "semestralmente": (6, "mois"),
+    "annualmente": (12, "mois"), "anualmente": (12, "mois"), "biennale": (24, "mois"),
+    "fortnightly": (14, "jours"), "bimonthly": (2, "mois"),
 }
 
 UNITES_COMPTEUR = {
@@ -142,7 +152,8 @@ def analyser_frequence(texte: str) -> Frequence:
     # Calendaire numérique : "tous les 7 jours", "tous les 3 mois", "toutes les 2 semaines"
     m = re.search(r"(\d[\d\s\u00a0.,]*)\s*"
                   r"(jours?|days?|giorni|tage|dias?|semaines?|weeks?|settimane|wochen|semanas?|"
-                  r"mois|months?|mesi|monate|meses|ans?|annees?|years?|anni|jahre|anos?)", t)
+                  r"mois|months?|mesi|meses|mese|monate|monat|mes|"
+                  r"ans?|annees?|years?|year|anni|anno|jahre|jahr|anos?)", t)
     if m:
         valeur = _nombre(m.group(1))
         unite_txt = m.group(2)
@@ -151,7 +162,7 @@ def analyser_frequence(texte: str) -> Frequence:
                 return Frequence(TYPE_CALENDAIRE, valeur, "jours", texte=brut)
             if unite_txt.startswith(("semaine", "week", "settiman", "wochen", "semana")):
                 return Frequence(TYPE_CALENDAIRE, valeur * 7, "jours", texte=brut)
-            if unite_txt in ("mois", "month", "months", "mesi", "monate", "meses"):
+            if unite_txt.startswith(("mois", "month", "mes", "monat")):
                 return Frequence(TYPE_CALENDAIRE, valeur, "mois", texte=brut)
             return Frequence(TYPE_CALENDAIRE, valeur * 12, "mois", texte=brut)
 

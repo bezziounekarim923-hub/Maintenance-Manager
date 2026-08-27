@@ -210,3 +210,123 @@ def test_aucun_seuil_invente():
     """Sans valeur dans le manuel, aucun seuil ne doit apparaître."""
     mesures = extraire_mesures("Contrôler visuellement l'état des lames de coupe")
     assert mesures == []
+
+
+# --------------------------------------------------------------------------- #
+# Manuel constructeur en italien, rédigé en texte suivi (§8, §10)
+# --------------------------------------------------------------------------- #
+
+
+def test_manuel_italien_texte_suivi(tmp_path, monkeypatch):
+    """Un manuel italien narratif doit produire des gammes exploitables.
+
+    Cas réel rencontré : 222 pages en italien ne donnaient qu'une seule proposition,
+    intitulée avec la première étape de la procédure et une périodicité fantaisiste.
+    """
+    from app.manuals import analyzer
+    from outils import generer_manuels_test as g
+
+    monkeypatch.setattr(g, "DOSSIER", tmp_path)
+    resultat = analyzer.analyser_manuel(g.manuel_italien())
+
+    assert resultat["langue"] == "italien"
+    assert resultat["nb_taches"] == 6
+    par_nom = {t["nom"]: t for t in resultat["taches"]}
+
+    # Le titre est l'intitulé de l'opération, jamais la première étape numérotée
+    assert not any(t["nom"].startswith(("1 ", "2 ")) for t in resultat["taches"])
+    assert "Lubrificazione della catena di trasmissione" in par_nom
+    assert "MANUTENZIONE PREVENTIVA" not in par_nom  # en-tête de chapitre trop générique
+
+    # Périodicités italiennes : « ogni 500 ore », « ogni 6 mesi », « settimanalmente »
+    catena = par_nom["Lubrificazione della catena di trasmissione"]
+    assert catena["frequence_type"] == "compteur"
+    assert catena["frequence_valeur"] == 500 and catena["frequence_unite"] == "heures"
+    assert catena["type_maintenance"] == "Lubrification"
+    assert catena["page_source"] == 3
+    assert len(catena["etapes"]) >= 5
+
+    filtri = par_nom["Pulizia dei filtri dell'impianto pneumatico"]
+    assert filtri["frequence_unite"] == "jours" and filtri["frequence_valeur"] == 7
+    assert filtri["type_maintenance"] == "Nettoyage"
+
+    riduttore = par_nom["Controllo del livello olio del riduttore"]
+    assert riduttore["frequence_unite"] == "mois" and riduttore["frequence_valeur"] == 6
+    # « Controllo » prime sur « olio » : le type ne doit pas être Lubrification
+    assert riduttore["type_maintenance"] == "Contrôle"
+
+    assert par_nom["Sostituzione delle cinghie trapezoidali"]["type_maintenance"] == "Remplacement"
+    assert par_nom["Ingrassaggio dei cuscinetti dell'albero principale"][
+        "type_maintenance"] == "Graissage"
+
+    # Aucune proposition n'est publiée d'office
+    assert all(0 < t["confiance"] <= 1 for t in resultat["taches"])
+
+
+def test_frequence_invraisemblable_signalee():
+    """Une périodicité aberrante est proposée mais signalée à l'agent des méthodes (§9)."""
+    from app.manuals import analyzer
+
+    pages = ["Lubrificazione della catena\nLa lubrificazione va eseguita ogni 96 mesi.\n"
+             "1 Pulire la catena.\n2 Applicare il grasso."]
+    resultat = analyzer.analyser_pages(pages)
+    assert resultat["nb_taches"] == 1
+    tache = resultat["taches"][0]
+    assert tache["frequence_valeur"] == 96
+    assert tache["avertissement"] and "vérifier" in tache["avertissement"]
+    assert resultat["nb_a_verifier"] == 1
+
+
+def test_periodicites_multilingues():
+    """Les cinq langues des manuels européens doivent être comprises."""
+    from app.maintenance.frequences import analyser_frequence
+    from app.manuals.langues import RE_PERIODICITE, normaliser_nombres_en_lettres
+
+    cas = {
+        "La lubrificazione va eseguita ogni 500 ore di funzionamento": ("compteur", 500, "heures"),
+        "Sostituire il filtro ogni 6 mesi": ("calendaire", 6, "mois"),
+        "Controllo da effettuare settimanalmente": ("calendaire", 7, "jours"),
+        "Ingrassaggio ogni due settimane": ("calendaire", 14, "jours"),
+        "Alle 2 Wochen reinigen": ("calendaire", 14, "jours"),
+        "Cada 6 meses sustituir el aceite": ("calendaire", 6, "mois"),
+        "Check every 500 operating hours": ("compteur", 500, "heures"),
+        "Nettoyage tous les 3 mois": ("calendaire", 3, "mois"),
+    }
+    for texte, (type_attendu, valeur, unite) in cas.items():
+        trouve = RE_PERIODICITE.search(texte)
+        assert trouve, f"périodicité non détectée : {texte}"
+        f = analyser_frequence(normaliser_nombres_en_lettres(trouve.group(1)))
+        assert (f.type, f.valeur, f.unite) == (type_attendu, valeur, unite), texte
+
+
+def test_detection_de_langue():
+    from app.manuals.langues import detecter_langue
+
+    assert detecter_langue("La manutenzione della macchina ogni 500 ore")[1] == "italien"
+    assert detecter_langue("The maintenance of the machine every 500 hours")[1] == "anglais"
+    assert detecter_langue("La maintenance de la machine toutes les 500 heures")[1] == "français"
+
+
+def test_correction_manuelle_de_la_frequence(client, tmp_path, monkeypatch):
+    """L'agent des méthodes corrige une périodicité mal lue avant enregistrement (§9)."""
+    from outils import generer_manuels_test as g
+
+    monkeypatch.setattr(g, "DOSSIER", tmp_path)
+    chemin = g.manuel_italien()
+    machine_id = client.post("/api/machines", json={"nom": "TERMINAL 220"}).json()["id"]
+    with open(chemin, "rb") as f:
+        manuel_id = client.post("/api/manuels",
+                                files={"fichier": ("manuale.pdf", f, "application/pdf")},
+                                data={"machine_id": str(machine_id),
+                                      "nom": "Manuale", "version": "V1"}).json()["id"]
+    analyse = client.post(f"/api/manuels/{manuel_id}/analyser").json()
+    tache = dict(analyse["taches"][0])
+    tache["frequence_saisie"] = "tous les 3 mois"
+
+    r = client.post(f"/api/manuels/{manuel_id}/taches",
+                    json={"machine_id": machine_id, "taches": [tache]})
+    enregistree = client.get(f"/api/taches/{r.json()['ids'][0]}").json()
+    assert enregistree["frequence_type"] == "calendaire"
+    assert enregistree["frequence_valeur"] == 3
+    assert enregistree["frequence_unite"] == "mois"
+    assert enregistree["frequence_texte"] == "tous les 3 mois"

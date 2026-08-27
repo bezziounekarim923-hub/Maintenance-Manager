@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.maintenance.frequences import Frequence, analyser_frequence
+from app.manuals import langues
 
 # --------------------------------------------------------------------------- #
 # Modèles
@@ -49,6 +50,7 @@ class TacheProposee:
     etapes: list[str] = field(default_factory=list)
     mesures: list[Mesure] = field(default_factory=list)
     confiance: float = 0.5
+    avertissement: str | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -72,6 +74,7 @@ class TacheProposee:
             "etapes": self.etapes,
             "mesures": [m.__dict__ for m in self.mesures],
             "confiance": round(self.confiance, 2),
+            "avertissement": self.avertissement,
         }
 
 
@@ -230,15 +233,8 @@ ETIQUETTES = {
                  "sicherheit", "warnung", "seguridad", "advertencia"),
 }
 
-TYPES_MAINTENANCE = [
-    ("nettoyage", "Nettoyage"), ("nettoyer", "Nettoyage"),
-    ("graissage", "Graissage"), ("lubrification", "Lubrification"),
-    ("controle", "Contrôle"), ("verification", "Contrôle"), ("inspection", "Contrôle"),
-    ("remplacement", "Remplacement"), ("changement", "Remplacement"),
-    ("reglage", "Réglage"), ("calibrage", "Étalonnage"), ("etalonnage", "Étalonnage"),
-    ("serrage", "Serrage"), ("vidange", "Vidange"), ("test", "Test"),
-    ("mesure", "Mesure"), ("securite", "Sécurité"), ("signalisation", "Contrôle"),
-]
+# Français, italien, anglais, allemand, espagnol (voir app/manuals/langues.py)
+TYPES_MAINTENANCE = langues.TYPES_MAINTENANCE
 
 
 def _norm(txt: str) -> str:
@@ -502,12 +498,8 @@ def decouper_etapes(instructions: str) -> list[str]:
     return resultat[:30]
 
 
-def deviner_type(texte: str) -> str | None:
-    n = _norm(texte)
-    for cle, libelle in TYPES_MAINTENANCE:
-        if cle in n:
-            return libelle
-    return None
+def deviner_type(texte: str, titre: str | None = None) -> str | None:
+    return langues.deviner_type(texte, titre)
 
 
 def analyser_fiche(fiche: dict) -> TacheProposee | None:
@@ -576,24 +568,43 @@ def analyser_fiche(fiche: dict) -> TacheProposee | None:
     return proposee
 
 
-RE_FREQ_LIBRE = re.compile(
-    r"((?:tou(?:s|tes)\s+les|every|each|alle|cada|ogni)\s+\d[\d\s]*\s*"
-    r"(?:jours?|days?|semaines?|weeks?|mois|months?|ans?|annees?|years?|heures?|hours?|h\b|"
-    r"metres?|meters?|m\b|cycles?|coupes?|cuts?)"
-    r"|chaque\s+(?:jour|semaine|mois|annee|année)"
-    r"|quotidien\w*|hebdomadaire|mensuel\w*|trimestriel\w*|semestriel\w*|annuel\w*"
-    r"|daily|weekly|monthly|quarterly|semi-annual|half-yearly|yearly|annually"
-    r"|taglich|wochentlich|monatlich|jahrlich|giornaliero|settimanale|mensile|annuale)",
-    re.IGNORECASE,
-)
+# Périodicités en français, italien, anglais, allemand et espagnol
+RE_FREQ_LIBRE = langues.RE_PERIODICITE
 
 
 def _chercher_frequence_texte(bloc: str) -> Frequence | None:
+    return _frequence_du_bloc(bloc)[0]
+
+
+def _frequence_du_bloc(bloc: str) -> tuple[Frequence | None, str]:
+    """Cherche une périodicité dans un texte libre, quelle que soit la langue.
+
+    Retourne la fréquence et l'extrait du manuel qui l'a produite (traçabilité §10).
+    """
     m = RE_FREQ_LIBRE.search(bloc or "")
     if not m:
+        return None, ""
+    extrait = m.group(1)
+    f = analyser_frequence(langues.normaliser_nombres_en_lettres(extrait))
+    if not (f.valeur or f.condition):
+        return None, extrait
+    return f, extrait
+
+
+# Bornes de vraisemblance : au-delà, la périodicité est probablement mal lue
+LIMITES_FREQUENCE = {"jours": 366, "mois": 60, "heures": 50000, "metres": 10_000_000,
+                     "cycles": 10_000_000, "coupes": 10_000_000}
+
+
+def _frequence_douteuse(f: Frequence) -> str | None:
+    """Message d'alerte si la périodicité extraite paraît invraisemblable (§9, §48)."""
+    if not f or not f.valeur:
         return None
-    f = analyser_frequence(m.group(1))
-    return f if f.valeur or f.condition else None
+    limite = LIMITES_FREQUENCE.get(f.unite or "")
+    if limite and f.valeur > limite:
+        return (f"Périodicité inhabituelle lue dans le manuel ({f.libelle()}) :"
+                " à vérifier sur la page source avant validation.")
+    return None
 
 
 def _confiance(t: TacheProposee, champs: dict) -> float:
@@ -621,40 +632,122 @@ def _confiance(t: TacheProposee, champs: dict) -> float:
 
 
 def analyser_paragraphes(pages: list[str]) -> list[TacheProposee]:
+    """Manuels rédigés en texte suivi : on repère les paragraphes qui portent une
+    périodicité et on leur donne pour titre le dernier intitulé de section rencontré.
+
+    Sans cela, le titre proposé serait la première ligne du paragraphe, c'est-à-dire
+    souvent la première étape de la procédure (« 1 Positionner la chaîne… »).
+    """
     propositions: list[TacheProposee] = []
     for num_page, texte in enumerate(pages, start=1):
+        section = ""              # dernier titre de section vu sur la page
+        section_page = num_page
         for bloc in re.split(r"\n\s*\n", texte or ""):
             bloc = bloc.strip()
-            if len(bloc) < 25 or len(bloc) > 3000:
-                continue
-            m = RE_FREQ_LIBRE.search(bloc)
-            if not m:
-                continue
-            frequence = analyser_frequence(m.group(1))
-            if not (frequence.valeur or frequence.condition):
+            if not bloc:
                 continue
             lignes = [l.strip() for l in bloc.splitlines() if l.strip()]
-            titre = lignes[0][:120]
-            instructions = "\n".join(lignes[1:]) or bloc
+            # Un bloc court qui ressemble à un titre devient la section courante
+            if len(lignes) <= 2 and langues.est_titre_maintenance(lignes[0]):
+                section, section_page = lignes[0], num_page
+                continue
+            if len(bloc) < 25 or len(bloc) > 4000:
+                continue
+            frequence, extrait = _frequence_du_bloc(bloc)
+            if not frequence:
+                continue
+            titre, instructions = _titre_et_corps(lignes, section)
+            if not titre:
+                continue
             proposee = TacheProposee(
                 numero_fiche=None,
-                nom=re.sub(r"\s+", " ", titre),
-                type_maintenance=deviner_type(bloc),
+                nom=titre,
+                type_maintenance=deviner_type(bloc, titre),
                 frequence=frequence,
                 duree_prevue=extraire_duree(bloc),
                 instructions=instructions,
-                page_source=num_page,
+                page_source=num_page if not section else min(num_page, section_page) or num_page,
                 etapes=decouper_etapes(instructions),
                 mesures=extraire_mesures(bloc),
-                confiance=0.4,
             )
+            proposee.avertissement = _frequence_douteuse(frequence)
+            proposee.confiance = _confiance_paragraphe(proposee, bool(section), extrait)
             propositions.append(proposee)
-    return propositions
+    return _fusionner_par_section(propositions)
 
 
+RE_NUMERO_ETAPE = re.compile(r"^\s*(?:\d{1,2}|[a-z])\s*[.)\-–]\s+")
 
 
-# --------------------------------------------------------------------------- #
+def _titre_et_corps(lignes: list[str], section: str) -> tuple[str, str]:
+    """Choisit l'intitulé le plus précis pour la tâche et renvoie le corps de la procédure.
+
+    Sur une page réelle, l'en-tête de chapitre (« 7. MANUTENZIONE PREVENTIVA ») précède
+    l'intitulé de l'opération (« Lubrificazione della catena di trasmissione ») : c'est ce
+    dernier, le plus proche du texte, qu'il faut retenir.
+    """
+    corps = "\n".join(lignes)
+    # On ne cherche un titre que dans l'en-tête du bloc, avant la première étape
+    limite = next((i for i, l in enumerate(lignes) if langues.est_ligne_etape(l)), len(lignes))
+    entete = lignes[:max(1, min(limite, 6))]
+
+    candidats = [i for i, l in enumerate(entete) if langues.est_titre_maintenance(l)]
+    if candidats:
+        i = candidats[-1]          # le plus spécifique = le dernier avant le texte
+        return _nettoyer_titre(entete[i]), "\n".join(lignes[i + 1:]) or corps
+    if section:
+        return _nettoyer_titre(section), corps
+    premiere = lignes[0]
+    if langues.est_ligne_etape(premiere) or len(premiere) > 90:
+        return "", ""
+    return _nettoyer_titre(premiere), "\n".join(lignes[1:]) or corps
+
+
+def _nettoyer_titre(ligne: str) -> str:
+    titre = RE_NUMERO_ETAPE.sub("", re.sub(r"\s+", " ", ligne or "").strip())
+    titre = titre.strip(" .:;-–—•*")
+    return titre[:150]
+
+
+def _confiance_paragraphe(t: TacheProposee, avec_section: bool, extrait: str) -> float:
+    score = 0.30
+    if avec_section or langues.est_titre_maintenance(t.nom):
+        score += 0.15
+    if t.type_maintenance:
+        score += 0.10
+    if len(t.etapes) >= 2:
+        score += 0.10
+    if t.duree_prevue:
+        score += 0.05
+    if t.mesures:
+        score += 0.05
+    if t.frequence.valeur and not t.avertissement:
+        score += 0.10
+    if t.avertissement:
+        score -= 0.10
+    return max(0.15, min(score, 0.9))
+
+
+def _fusionner_par_section(propositions: list[TacheProposee]) -> list[TacheProposee]:
+    """Un même entretien décrit sur plusieurs paragraphes ne doit produire qu'une tâche."""
+    fusionnees: dict[tuple, TacheProposee] = {}
+    for p in propositions:
+        cle = (_norm(p.nom)[:80], p.frequence.type, p.frequence.valeur, p.frequence.unite)
+        existante = fusionnees.get(cle)
+        if existante is None:
+            fusionnees[cle] = p
+            continue
+        # On conserve la description la plus complète et la première page source
+        if len(p.instructions) > len(existante.instructions):
+            existante.instructions = p.instructions
+            existante.etapes = p.etapes
+        existante.page_source = min(existante.page_source or 1, p.page_source or 1)
+        existante.mesures = existante.mesures or p.mesures
+        existante.duree_prevue = existante.duree_prevue or p.duree_prevue
+        existante.confiance = max(existante.confiance, p.confiance)
+    return list(fusionnees.values())
+
+
 # Mode « plan de maintenance » : tableau récapitulatif des opérations
 # --------------------------------------------------------------------------- #
 
@@ -771,15 +864,37 @@ def analyser_pages(pages: list[str], tableaux: list[list] | None = None) -> dict
         methode = "aucune"
 
     propositions = _dedoublonner(propositions)
+    for p in propositions:
+        p.avertissement = p.avertissement or _frequence_douteuse(p.frequence)
+    propositions.sort(key=lambda p: (-p.confiance, p.page_source or 0))
+
     diagnostic["nb_fiches_detectees"] = len(fiches)
     diagnostic["par_methode"] = {nom: len(liste) for nom, liste in candidats}
+    diagnostic["message"] = diagnostic["message"] or _conseil(propositions, diagnostic)
     return {
         "nb_pages": len(pages),
         "methode": methode,
+        "langue": diagnostic["langue"],
         "nb_taches": len(propositions),
+        "nb_a_verifier": sum(1 for p in propositions if p.avertissement),
         "taches": [p.to_dict() for p in propositions],
         "diagnostic": diagnostic,
     }
+
+
+def _conseil(propositions: list[TacheProposee], diagnostic: dict) -> str:
+    """Explique à l'agent des méthodes pourquoi la moisson est maigre (§54)."""
+    if len(propositions) >= 5:
+        return ""
+    langue = diagnostic.get("langue_code", "fr")
+    debut = (f"Peu de tâches ont été détectées sur {diagnostic['nb_pages_texte']} page(s) "
+             f"de texte")
+    if langue != "fr":
+        debut += f", dans un manuel rédigé en {diagnostic['langue']}"
+    return (debut + ". Vérifiez que le manuel contient bien un plan d'entretien avec des "
+            "périodicités (« toutes les 500 heures », « ogni 6 mesi »…). Les chapitres "
+            "purement descriptifs n'en contiennent pas : dans ce cas, créez les gammes "
+            "à la main à partir du chapitre « maintenance » du manuel.")
 
 
 def _score(propositions: list[TacheProposee]) -> float:
@@ -795,6 +910,8 @@ def _diagnostic(pages: list[str]) -> dict:
     """Informations d'aide au diagnostic lorsqu'aucune tâche n'est détectée."""
     caracteres = sum(len(p or "") for p in pages)
     pages_vides = sum(1 for p in pages if len((p or "").strip()) < 20)
+    echantillon = "\n".join((p or "")[:1500] for p in pages[:40])
+    code_langue, libelle_langue = langues.detecter_langue(echantillon)
     scanne = len(pages) > 0 and caracteres < 200 * max(1, len(pages)) and pages_vides >= len(pages) / 2
     if scanne:
         message = ("Le PDF ne contient presque pas de texte : il s'agit probablement d'un manuel "
@@ -805,6 +922,10 @@ def _diagnostic(pages: list[str]) -> dict:
     return {
         "caracteres_extraits": caracteres,
         "pages_sans_texte": pages_vides,
+        "nb_pages_texte": len(pages) - pages_vides,
+        "nb_pages": len(pages),
+        "langue": libelle_langue,
+        "langue_code": code_langue,
         "pdf_scanne": bool(scanne),
         "message": message,
     }

@@ -274,12 +274,90 @@ def manuel_scanne() -> Path:
     return chemin
 
 
+# --------------------------------------------------------------------------- #
+# 5. Manuel italien en texte suivi (cas des manuels constructeurs réels)
+# --------------------------------------------------------------------------- #
+
+SEZIONI_IT = [
+    ("Lubrificazione della catena di trasmissione",
+     "La lubrificazione della catena deve essere eseguita ogni 500 ore di funzionamento, "
+     "oppure ogni due settimane in caso di lavoro su tre turni.",
+     ["Posizionare nel tratto dritto della catena, quello inferiore, il tenditore.",
+      "Arrestare la macchina e attivare il sezionatore generale.",
+      "Pulire la catena con un panno asciutto.",
+      "Applicare il grasso NLGI 2 su tutta la lunghezza della catena.",
+      "Verificare la tensione: freccia massima 12 mm."]),
+    ("Controllo del livello olio del riduttore",
+     "Il controllo del livello dell'olio va effettuato ogni 6 mesi. "
+     "La sostituzione completa dell'olio è prevista ogni 8000 ore.",
+     ["Attendere il raffreddamento del riduttore.",
+      "Svitare il tappo di livello posto sul fianco del carter.",
+      "Verificare che il livello sia compreso tra 18 e 22 mm dal bordo.",
+      "Rabboccare con olio ISO VG 220 se necessario."]),
+    ("Pulizia dei filtri dell'impianto pneumatico",
+     "La pulizia dei filtri deve essere effettuata settimanalmente.",
+     ["Scaricare la pressione residua dell'impianto.",
+      "Smontare la cartuccia filtrante.",
+      "Soffiare con aria compressa a 6 bar massimo.",
+      "Rimontare la cartuccia e verificare l'assenza di perdite."]),
+    ("Verifica dei dispositivi di sicurezza",
+     "La verifica dei dispositivi di sicurezza è mensile e deve essere registrata.",
+     ["Provare l'arresto di emergenza su ogni postazione.",
+      "Controllare il funzionamento delle barriere fotoelettriche.",
+      "Verificare il tempo di arresto: massimo 0,5 s.",
+      "Registrare l'esito sul registro di manutenzione."]),
+    ("Sostituzione delle cinghie trapezoidali",
+     "Le cinghie vanno sostituite ogni 12 mesi oppure ogni 4000 ore di lavoro.",
+     ["Allentare il tenditore del motore.",
+      "Rimuovere le cinghie usurate.",
+      "Montare le cinghie nuove e ritensionare a 55 Hz.",
+      "Verificare l'allineamento delle pulegge."]),
+    ("Ingrassaggio dei cuscinetti dell'albero principale",
+     "L'ingrassaggio dei cuscinetti va eseguito ogni 250 ore di esercizio.",
+     ["Individuare i tre ingrassatori sull'albero principale.",
+      "Iniettare 3 colpi di grasso per ogni ingrassatore.",
+      "Pulire il grasso in eccesso.",
+      "Far girare l'albero a bassa velocità per due minuti."]),
+]
+
+DESCRIZIONE = (
+    "Il presente capitolo descrive le caratteristiche costruttive della macchina, "
+    "i materiali impiegati e le dimensioni di ingombro. Nessun intervento di "
+    "manutenzione è richiesto per le parti descritte in questa sezione."
+)
+
+
+def manuel_italien() -> Path:
+    """Manuel narratif en italien : titres de sezione + testo + procedure numerate."""
+    doc, chemin = _document("manuale_italiano.pdf", "Manuale di manutenzione (IT)")
+    el = [Paragraph("MANUALE DI USO E MANUTENZIONE", TITRE),
+          Paragraph("Linea di taglio TERMINAL 220 — istruzioni originali", NORMAL),
+          PageBreak(),
+          Paragraph("2. DESCRIZIONE DELLA MACCHINA", H1),
+          Paragraph(DESCRIZIONE, NORMAL),
+          Paragraph(DESCRIZIONE, NORMAL),
+          PageBreak(),
+          Paragraph("7. MANUTENZIONE PREVENTIVA", H1)]
+    for titolo, testo, passi in SEZIONI_IT:
+        el.append(Spacer(1, 6 * mm))
+        el.append(Paragraph(titolo, H1))
+        el.append(Spacer(1, 2 * mm))
+        el.append(Paragraph(testo, NORMAL))
+        el.append(Spacer(1, 2 * mm))
+        for i, passo in enumerate(passi, start=1):
+            el.append(Paragraph(f"{i} {passo}", NORMAL))
+        el.append(PageBreak())
+    doc.build(el)
+    return chemin
+
+
 def generer_tous() -> dict[str, Path]:
     resultats = {
         "plan_tableau": plan_tableau(),
         "fiches_bruit": fiches_avec_bruit(),
         "anglais": manuel_anglais(),
         "scanne": manuel_scanne(),
+        "italien": manuel_italien(),
     }
     return resultats
 

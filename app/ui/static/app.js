@@ -833,10 +833,14 @@ async function analyserManuel(manuelId) {
         <li>Vous pouvez <b>créer les tâches manuellement</b> (menu Tâches → « Ajouter une tâche »)
           en conservant le manuel comme source, ou m'envoyer ce manuel pour adapter l'analyse.</li>
       </ul></div>` : "";
+  const conseil = !aucune && diag.message ? `<div class="encadre-securite">
+      <b>ℹ️ ${h(diag.message)}</b></div>` : "";
   ouvrirModale(`Tâches détectées — ${resultat.nb_taches} proposition(s)`, `
-    ${bloc_diag}
-    <p class="mini">Analyse de ${resultat.nb_pages} page(s), méthode : ${h(resultat.methode)}
-      ${diag.nb_fiches_detectees != null ? ` — ${diag.nb_fiches_detectees} fiche(s) repérée(s)` : ""}.
+    ${bloc_diag}${conseil}
+    <p class="mini">Analyse de ${resultat.nb_pages} page(s) — langue détectée :
+      <b>${h(resultat.langue || "—")}</b> — méthode : ${h(resultat.methode)}
+      ${diag.nb_fiches_detectees != null ? ` — ${diag.nb_fiches_detectees} fiche(s) repérée(s)` : ""}
+      ${resultat.nb_a_verifier ? ` — <b>${resultat.nb_a_verifier} périodicité(s) à vérifier</b>` : ""}.
       <b>L'IA est un assistant d'extraction : rien n'est publié sans votre validation.</b></p>
     <p class="mini">Étapes suivantes : <b>1.</b> enregistrer les tâches →
       <b>2.</b> les valider (elles ne sont planifiées qu'une fois validées) →
@@ -857,7 +861,12 @@ async function analyserManuel(manuelId) {
         <td><input type="text" class="nom-tache" data-index="${i}" value="${h(t.nom)}"
              style="margin:0;min-width:230px"></td>
         <td>${h(t.type_maintenance || "—")}</td>
-        <td>${h(t.frequence_libelle)}</td>
+        <td><input type="text" class="freq-tache" data-index="${i}"
+             value="${h(t.frequence_texte || t.frequence_libelle || "")}"
+             title="Périodicité lue dans le manuel — corrigez-la si nécessaire&#10;(ex. : toutes les 500 heures, tous les 6 mois, hebdomadaire)"
+             style="margin:0;min-width:150px${t.avertissement ? ";border-color:#d98324;background:#fffaf2" : ""}">
+          <div class="mini">${h(t.frequence_libelle || "—")}
+            ${t.avertissement ? `<span class="etiquette et-orange" title="${h(t.avertissement)}">⚠️ à vérifier</span>` : ""}</div></td>
         <td>${t.duree_prevue ? t.duree_prevue + " min" : "—"}</td>
         <td>${(t.etapes || []).length}</td>
         <td>${Math.round(t.confiance * 100)} %</td>
@@ -876,6 +885,10 @@ async function analyserManuel(manuelId) {
         const t = Object.assign({}, PROPOSITIONS[idx]);
         const nom = $(`.nom-tache[data-index="${idx}"]`, f);
         if (nom) t.nom = nom.value;
+        const freq = $(`.freq-tache[data-index="${idx}"]`, f);
+        // Périodicité corrigée par l'agent des méthodes : elle est réinterprétée côté serveur
+        if (freq && freq.value.trim() && freq.value.trim() !== (t.frequence_texte || "").trim())
+          t.frequence_saisie = freq.value.trim();
         choisies.push(t);
       });
       if (!choisies.length) { notifier("Aucune tâche sélectionnée", "erreur"); return false; }
