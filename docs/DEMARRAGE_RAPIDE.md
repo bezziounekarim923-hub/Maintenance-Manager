@@ -112,3 +112,71 @@ et que vous saisissez régulièrement les relevés (fiche machine → Compteurs 
 → Checklist individuelle depuis la tâche ou l'intervention ; checklists de la semaine
 depuis le tableau de bord ; planning, historique, anomalies, rapports et fiche machine
 depuis chaque écran, bouton **🖨️ / Export PDF**.
+
+---
+
+# 🏭 Le parcours du bureau des méthodes
+
+Les 7 étapes ci-dessus décrivent le circuit court. Voici le circuit complet de
+**préparation** attendu par le cahier des charges : le logiciel n'est pas une simple
+application de checklist, la checklist n'arrive qu'à la fin.
+
+```
+Manuel constructeur → Extraction → Validation → Gammes (GM-xxxx) → Plan de maintenance
+   → Planification → Arrêt machine → Ordre de travail → Checklist intervenant
+   → Réalisation → Anomalies / mesures → Historique → KPI → Amélioration du plan
+```
+
+## A. Gammes de maintenance (GM-xxxx)
+
+Chaque tâche validée devient une **gamme** identifiée : `GM-0047` reprend le n° de fiche
+du manuel (`GM-I0012` pour une gamme créée en interne). La gamme porte la traçabilité
+complète : manuel source, page, n° de fiche.
+
+**Donnée constructeur ≠ règle interne.** Dans la fiche d'une gamme :
+- la **fréquence** et la **durée constructeur** restent affichées telles qu'extraites du manuel ;
+- la **fréquence interne**, la **durée retenue**, le **jour de réalisation préféré** et la
+  **règle interne** enregistrent la décision de l'entreprise, avec **justification**.
+Toute modification est journalisée (qui, quand, ancienne → nouvelle valeur).
+
+## B. Arrêts machine — menu ⏸️ Arrêts machine
+
+1. **Déclarer un arrêt** : machine, date, créneau (ex. 08:00 → 14:00), type.
+2. Bouton **🔧 Préparer** : le logiciel liste les gammes réalisables, les trie par urgence
+   et **coche automatiquement** celles qui tiennent dans la fenêtre.
+3. Le cumul de la sélection s'affiche en temps réel (ex. « 5 h 15 sur 6 h disponibles »).
+4. **Rattacher la sélection à l'arrêt**, puis **Créer l'ordre de travail**.
+
+## C. Ordres de travail — menu 📋 Ordres de travail
+
+Un OT (`OT-2026-00125`) regroupe plusieurs gammes sur un même créneau, avec responsable,
+priorité et **durée totale estimée**. Le bouton 🖨️ produit un PDF complet :
+en-tête, tableau des travaux, consignes de sécurité et EPI, visas, puis **les checklists
+détaillées de chaque gamme**.
+
+## D. Charge des intervenants — menu 👷 Charge
+
+Vue semaine : minutes planifiées par personne et par jour, avec
+🔴 surcharge (> 8 h) · 🟠 charge élevée (≥ 6 h 24) · 🟢 normale, ligne « non affecté » et
+gestion des **compétences** (mécanique, électrique, hydraulique, pneumatique, automatisme,
+instrumentation). Le logiciel propose en priorité les intervenants **compétents et les moins chargés**.
+
+## E. Plan annuel — menu 🗓️ Plan annuel
+
+Grille machines × 12 mois avec intensité de couleur, total par machine et **charge mensuelle**
+en pied de tableau (les mois surchargés sont signalés). Imprimable.
+
+## F. KPI & écarts — menu 🎯 KPI & écarts
+
+- Préventif : taux de réalisation, taux de retard, prévues / réalisées / reportées / à planifier,
+  part du préventif face au correctif.
+- Temps : **temps prévu vs temps réel**, écart total et relatif.
+- **Gammes à revoir** : quand l'écart moyen dépasse 25 %, le logiciel propose d'**ajuster la
+  durée standard** en un clic (la durée constructeur reste conservée).
+- Anomalies et synthèse par machine (interventions, pannes, temps d'arrêt).
+
+## G. Reports — depuis le planning
+
+Une intervention non réalisable se **reporte** avec nouvelle date et **motif obligatoire** ;
+la **date initiale est conservée** ainsi que l'auteur du report (menu Planning, historique
+des reports disponible via l'API `/api/reports`).

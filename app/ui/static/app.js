@@ -180,7 +180,7 @@ function appliquerDroits() {
   const cacher = [];
   if (UTILISATEUR.role === "intervenant")
     cacher.push("#/machines", "#/manuels", "#/taches", "#/rapports", "#/utilisateurs",
-      "#/parametres");
+      "#/parametres", "#/arrets", "#/charge", "#/plan-annuel", "#/kpi");
   if (UTILISATEUR.role === "responsable") cacher.push("#/utilisateurs");
   $$("nav.menu a").forEach(a => {
     a.style.display = cacher.includes(a.getAttribute("href")) ? "none" : "flex";
@@ -240,6 +240,11 @@ const ROUTES = {
   "/utilisateurs": pageUtilisateurs,
   "/parametres": pageParametres,
   "/recherche": pageRecherche,
+  "/arrets": pageArrets,
+  "/ordres-travail": pageOrdresTravail,
+  "/charge": pageCharge,
+  "/plan-annuel": pagePlanAnnuel,
+  "/kpi": pageKPI,
 };
 
 window.addEventListener("hashchange", router);
@@ -1521,3 +1526,489 @@ async function pageRecherche(params) {
     $("#ecran-connexion").style.display = "flex";
   }
 })();
+
+// ==========================================================================
+// BUREAU DES MÉTHODES
+// ==========================================================================
+
+const CRITICITES = {
+  critique: ["🔴", "Critique"], importante: ["🟠", "Importante"],
+  normale: ["🟡", "Normale"], faible: ["🟢", "Faible"],
+};
+const NIVEAUX_CHARGE = { surcharge: "🔴", elevee: "🟠", normale: "🟢" };
+const COMPETENCES = ["mecanique", "electrique", "hydraulique", "pneumatique",
+  "automatisme", "instrumentation", "autre"];
+
+function etiquetteCriticite(c) {
+  const [i, t] = CRITICITES[c] || CRITICITES.normale;
+  return `<span class="etiquette crit-${c || "normale"}">${i} ${t}</span>`;
+}
+
+// --------------------------------------------------------------------------
+// Arrêts machine (§18)
+// --------------------------------------------------------------------------
+async function pageArrets(params) {
+  const arrets = await api("/api/arrets");
+  const futurs = arrets.filter(a => a.date_arret >= aujourdhui());
+  const passes = arrets.filter(a => a.date_arret < aujourdhui());
+  const ligne = a => `<tr>
+    <td><b>${frDate(a.date_arret)}</b></td>
+    <td>${h(a.heure_debut)} – ${h(a.heure_fin)}<div class="mini">${h(a.duree_disponible_texte)} disponibles</div></td>
+    <td>${h(a.machine_code ? a.machine_code + " " : "")}${h(a.machine_nom)}</td>
+    <td>${h(a.libelle || "Arrêt")}<div class="mini">${h(a.type_arret)}</div></td>
+    <td>${a.nb_taches ? `${a.nb_taches} gamme(s)` : "—"}</td>
+    <td class="actions">
+      <button class="petit principal" onclick="pagePreparerArret(${a.id})">🔧 Préparer</button>
+      <button class="petit" onclick="modaleArret(${a.id})">✏️</button>
+      <button class="petit danger" onclick="supprimerArret(${a.id})">🗑️</button>
+    </td></tr>`;
+
+  $("#page").innerHTML = `
+    <h2 class="titre-page">Arrêts machine</h2>
+    <p class="description">Déclarez les fenêtres d'arrêt puis préparez les travaux qui
+      peuvent y être réalisés (§18 du cahier des charges).</p>
+    <div class="barre-actions">
+      <button class="principal" onclick="modaleArret()">➕ Déclarer un arrêt</button>
+    </div>
+    <div class="carte"><h3>Arrêts à venir (${futurs.length})</h3>
+      ${futurs.length ? `<div class="tableau-boite"><table><thead><tr>
+        <th>Date</th><th>Créneau</th><th>Machine</th><th>Libellé</th><th>Travaux</th><th></th>
+        </tr></thead><tbody>${futurs.map(ligne).join("")}</tbody></table></div>`
+      : '<div class="vide">Aucun arrêt planifié</div>'}</div>
+    ${passes.length ? `<div class="carte"><h3>Arrêts passés (${passes.length})</h3>
+      <div class="tableau-boite"><table><tbody>${passes.slice(0, 10).map(ligne).join("")}
+      </tbody></table></div></div>` : ""}`;
+}
+
+function modaleArret(arretId) {
+  const charger = async () => arretId
+    ? await api(`/api/arrets/${arretId}`) : {};
+  charger().then(a => {
+    ouvrirModale(arretId ? "Modifier l'arrêt" : "Déclarer un arrêt machine", `
+      <div class="ligne-champs">
+        ${champ("Machine", "machine_id", a.machine_id || "", "select", listeMachines())}
+        ${champ("Libellé", "libelle", a.libelle || "Arrêt hebdomadaire")}
+        ${champ("Date de l'arrêt", "date_arret", a.date_arret || aujourdhui(), "date")}
+        ${champ("Heure de début", "heure_debut", a.heure_debut || "08:00", "time")}
+        ${champ("Heure de fin", "heure_fin", a.heure_fin || "14:00", "time")}
+        ${champ("Type", "type_arret", a.type_arret || "planifie", "select",
+          [["planifie", "Planifié"], ["hebdomadaire", "Hebdomadaire"],
+           ["production", "Arrêt de production"], ["exceptionnel", "Exceptionnel"]])}
+        ${champ("Commentaire", "commentaire", a.commentaire || "", "textarea")}
+      </div>`, [
+      { texte: "Annuler" },
+      { texte: "Enregistrer", classe: "principal", action: async f => {
+        const d = donneesFormulaire(f);
+        if (!d.machine_id) { notifier("Sélectionnez une machine", "erreur"); return false; }
+        d.machine_id = parseInt(d.machine_id);
+        if (arretId) await api(`/api/arrets/${arretId}`, { method: "PUT", json: d });
+        else await api("/api/arrets", { json: d });
+        notifier("Arrêt enregistré", "succes");
+        fermerModales(); router();
+      } },
+    ]);
+  });
+}
+
+async function supprimerArret(id) {
+  if (!confirm("Supprimer cet arrêt ? Les travaux rattachés redeviennent libres.")) return;
+  await api(`/api/arrets/${id}`, { method: "DELETE" });
+  notifier("Arrêt supprimé", "succes"); router();
+}
+
+/** Écran de préparation : quelles gammes tiennent dans la fenêtre d'arrêt. */
+async function pagePreparerArret(arretId) {
+  const d = await api(`/api/arrets/${arretId}/taches-realisables`);
+  const a = d.arret;
+  const taux = d.charge_pourcent;
+  $("#page").innerHTML = `
+    <h2 class="titre-page">Préparation de l'arrêt — ${h(a.machine_nom)}</h2>
+    <p class="description">${h(a.libelle || "Arrêt")} du ${frDate(a.date_arret)},
+      ${h(a.heure_debut)} → ${h(a.heure_fin)} — <b>${h(d.duree_disponible_texte)} disponibles</b></p>
+    <div class="grille k4" style="margin-bottom:14px">
+      <div class="indicateur bleu"><div class="valeur">${h(d.duree_disponible_texte)}</div>
+        <div class="libelle">Temps disponible</div></div>
+      <div class="indicateur ${taux > 100 ? "rouge" : taux > 85 ? "orange" : "vert"}">
+        <div class="valeur">${h(d.total_retenu_texte)}</div>
+        <div class="libelle">Travaux retenus (${taux} %)</div></div>
+      <div class="indicateur jaune"><div class="valeur">${d.taches.length}</div>
+        <div class="libelle">Gammes candidates</div></div>
+      <div class="indicateur vert"><div class="valeur">${h(d.total_propose_texte)}</div>
+        <div class="libelle">Proposition automatique</div></div>
+    </div>
+    <div class="barre-actions">
+      <button class="principal" onclick="validerSelectionArret(${arretId})">
+        ✅ Rattacher la sélection à l'arrêt</button>
+      <button onclick="creerOTdepuisArret(${arretId})">📋 Créer l'ordre de travail</button>
+      <button onclick="location.hash='/arrets'">← Retour aux arrêts</button>
+    </div>
+    <div class="carte">
+      <h3>Gammes réalisables pendant cet arrêt</h3>
+      <p class="mini">Les cases pré-cochées correspondent à la proposition automatique
+        (les plus urgentes d'abord, dans la limite du temps disponible).</p>
+      <div class="tableau-boite"><table><thead><tr>
+        <th></th><th>Gamme</th><th>Opération</th><th>Échéance</th><th>Durée</th>
+        <th>Compétence</th><th>Priorité</th>
+      </tr></thead><tbody>${d.taches.map(t => `<tr class="${t.en_retard ? "ligne-retard" : ""}">
+        <td><input type="checkbox" class="sel-tache" value="${t.planning_id}"
+             ${t.deja_dans_arret || t.tient_dans_arret ? "checked" : ""}></td>
+        <td><b>${h(t.code_gamme || "")}</b></td>
+        <td>${h(t.nom)}${t.deja_dans_arret ? ' <span class="etiquette et-vert">déjà retenue</span>' : ""}</td>
+        <td>${frDate(t.date_prevue)}${t.en_retard ? ' <span class="etiquette et-rouge">en retard</span>' : ""}</td>
+        <td>${h(t.duree_texte)}</td>
+        <td>${h(t.competence || "—")}</td>
+        <td>${h(t.priorite)}</td>
+      </tr>`).join("") || '<tr><td colspan="7" class="vide">Aucune gamme planifiée pour cette machine</td></tr>'}
+      </tbody></table></div>
+      <div class="mini" style="margin-top:8px" id="cumul-selection"></div>
+    </div>`;
+  const recalculer = () => {
+    const ids = selectionArret();
+    const total = d.taches.filter(t => ids.includes(t.planning_id))
+      .reduce((s, t) => s + t.duree, 0);
+    const dispo = d.duree_disponible;
+    $("#cumul-selection").innerHTML =
+      `Sélection : <b>${Math.floor(total / 60)} h ${String(total % 60).padStart(2, "0")}</b>
+       sur ${h(d.duree_disponible_texte)} disponibles
+       ${total > dispo ? '<span class="etiquette et-rouge">dépassement de la fenêtre</span>' : ""}`;
+  };
+  $$(".sel-tache").forEach(c => c.onchange = recalculer);
+  recalculer();
+}
+
+const selectionArret = () =>
+  $$(".sel-tache").filter(c => c.checked).map(c => parseInt(c.value));
+
+async function validerSelectionArret(arretId) {
+  const ids = selectionArret();
+  if (!ids.length) { notifier("Sélectionnez au moins une gamme", "erreur"); return; }
+  await api(`/api/arrets/${arretId}/affecter`, { json: { planning_ids: ids } });
+  notifier(`${ids.length} gamme(s) rattachée(s) à l'arrêt`, "succes");
+  pagePreparerArret(arretId);
+}
+
+async function creerOTdepuisArret(arretId) {
+  const ids = selectionArret();
+  if (!ids.length) { notifier("Sélectionnez au moins une gamme", "erreur"); return; }
+  ouvrirModale("Créer l'ordre de travail", `
+    <p class="mini">${ids.length} gamme(s) sélectionnée(s)</p>
+    <div class="ligne-champs">
+      ${champ("Responsable / intervenant", "responsable_id", "", "select", listeIntervenants())}
+      ${champ("Priorité", "priorite", "normale", "select",
+        [["critique", "Critique"], ["haute", "Haute"], ["normale", "Normale"], ["basse", "Basse"]])}
+      ${champ("Commentaire", "commentaire", "", "textarea")}
+    </div>`, [
+    { texte: "Annuler" },
+    { texte: "Créer l'OT", classe: "principal", action: async f => {
+      const d = donneesFormulaire(f);
+      const ot = await api("/api/ordres-travail", { json: {
+        planning_ids: ids, arret_id: arretId,
+        responsable_id: d.responsable_id ? parseInt(d.responsable_id) : null,
+        priorite: d.priorite, commentaire: d.commentaire } });
+      notifier(`Ordre de travail ${ot.numero} créé`, "succes");
+      fermerModales();
+      location.hash = "/ordres-travail";
+    } },
+  ]);
+}
+
+// --------------------------------------------------------------------------
+// Ordres de travail (§19, §24)
+// --------------------------------------------------------------------------
+async function pageOrdresTravail(params) {
+  const statut = params && params.get("statut") || "";
+  const liste = await api("/api/ordres-travail" + (statut ? `?statut=${statut}` : ""));
+  const etats = { ouvert: ["📋", "Ouvert", "et-bleu"], en_cours: ["🔧", "En cours", "et-orange"],
+    termine: ["✅", "Terminé", "et-vert"], annule: ["❌", "Annulé", "et-gris"] };
+  $("#page").innerHTML = `
+    <h2 class="titre-page">Ordres de travail</h2>
+    <p class="description">Regroupement des gammes en un ordre unique, imprimable pour l'atelier.</p>
+    <div class="barre-actions">
+      ${[["", "Tous"], ["ouvert", "Ouverts"], ["en_cours", "En cours"], ["termine", "Terminés"]]
+        .map(([v, t]) => `<button class="${statut === v ? "principal" : ""}"
+          onclick="location.hash='/ordres-travail${v ? "?statut=" + v : ""}'">${t}</button>`).join("")}
+      <button onclick="location.hash='/arrets'">⏸️ Préparer depuis un arrêt</button>
+    </div>
+    <div class="carte">${liste.length ? `<div class="tableau-boite"><table><thead><tr>
+      <th>N° OT</th><th>Date</th><th>Machine</th><th>Travaux</th><th>Durée estimée</th>
+      <th>Responsable</th><th>État</th><th></th></tr></thead><tbody>
+      ${liste.map(o => { const [i, t, c] = etats[o.statut] || etats.ouvert; return `<tr>
+        <td><b>${h(o.numero)}</b></td><td>${frDate(o.date_prevue)}<div class="mini">
+          ${h(o.heure_debut || "")} – ${h(o.heure_fin || "")}</div></td>
+        <td>${h(o.machine_code ? o.machine_code + " " : "")}${h(o.machine_nom)}</td>
+        <td>${o.nb_taches} gamme(s)</td><td>${h(o.duree_estimee_texte)}</td>
+        <td>${h(o.responsable_nom || "—")}</td>
+        <td><span class="etiquette ${c}">${i} ${t}</span></td>
+        <td class="actions">
+          <button class="petit principal" onclick="voirOT(${o.id})">Ouvrir</button>
+          <button class="petit" onclick="window.open('/api/export/ordre-travail/${o.id}','_blank')">🖨️</button>
+        </td></tr>`; }).join("")}</tbody></table></div>`
+      : '<div class="vide">Aucun ordre de travail. Préparez un arrêt machine pour en créer un.</div>'}
+    </div>`;
+}
+
+async function voirOT(otId) {
+  const ot = await api(`/api/ordres-travail/${otId}`);
+  $("#page").innerHTML = `
+    <h2 class="titre-page">${h(ot.numero)}</h2>
+    <p class="description">${h(ot.machine_code ? ot.machine_code + " — " : "")}${h(ot.machine_nom)}
+      ${etiquetteCriticite(ot.criticite)}</p>
+    <div class="barre-actions">
+      <button class="principal" onclick="window.open('/api/export/ordre-travail/${ot.id}','_blank')">
+        🖨️ Imprimer l'ordre de travail</button>
+      <button onclick="modaleModifierOT(${ot.id})">✏️ Modifier</button>
+      <button class="danger" onclick="supprimerOT(${ot.id})">🗑️ Supprimer</button>
+      <button onclick="location.hash='/ordres-travail'">← Retour</button>
+    </div>
+    <div class="carte"><table class="fiche"><tbody>
+      <tr><th>Date</th><td>${frDate(ot.date_prevue)}</td>
+          <th>Horaire</th><td>${h(ot.heure_debut || "")} – ${h(ot.heure_fin || "")}</td></tr>
+      <tr><th>Responsable</th><td>${h(ot.responsable_nom || "à désigner")}</td>
+          <th>Priorité</th><td>${h(ot.priorite)}</td></tr>
+      <tr><th>Arrêt machine</th><td>${h(ot.arret_libelle || "—")}</td>
+          <th>Durée estimée</th><td><b>${h(ot.duree_totale_texte)}</b></td></tr>
+      <tr><th>Nature des travaux</th><td colspan="3">${h((ot.types_travaux || []).join(", ") || "—")}</td></tr>
+    </tbody></table></div>
+    <div class="carte"><h3>Travaux (${ot.lignes.length})</h3>
+      <div class="tableau-boite"><table><thead><tr>
+        <th>Gamme</th><th>Opération</th><th>Type</th><th>Durée</th><th>État machine requis</th>
+        <th>EPI</th><th>Intervenant</th><th>Statut</th></tr></thead><tbody>
+      ${ot.lignes.map(l => `<tr>
+        <td><b>${h(l.code_gamme || "")}</b></td><td>${h(l.nom)}</td>
+        <td>${h(l.type_maintenance || "")}</td><td>${h(l.duree_texte)}</td>
+        <td class="mini">${h(l.etat_machine_requis || "—")}</td>
+        <td class="mini">${h(l.epi || "—")}</td>
+        <td>${h(l.intervenant_nom || "—")}</td>
+        <td>${etiquettePlanning(l.statut)}</td></tr>`).join("")}
+      <tr><td colspan="3"><b>Total</b></td><td><b>${h(ot.duree_totale_texte)}</b></td>
+        <td colspan="4"></td></tr></tbody></table></div></div>`;
+}
+
+function modaleModifierOT(otId) {
+  api(`/api/ordres-travail/${otId}`).then(ot => {
+    ouvrirModale(`Modifier ${ot.numero}`, `
+      <div class="ligne-champs">
+        ${champ("Date prévue", "date_prevue", ot.date_prevue, "date")}
+        ${champ("Heure de début", "heure_debut", ot.heure_debut || "08:00", "time")}
+        ${champ("Heure de fin", "heure_fin", ot.heure_fin || "", "time")}
+        ${champ("Responsable", "responsable_id", ot.responsable_id || "", "select", listeIntervenants())}
+        ${champ("Priorité", "priorite", ot.priorite, "select",
+          [["critique", "Critique"], ["haute", "Haute"], ["normale", "Normale"], ["basse", "Basse"]])}
+        ${champ("Statut", "statut", ot.statut, "select",
+          [["ouvert", "Ouvert"], ["en_cours", "En cours"], ["termine", "Terminé"], ["annule", "Annulé"]])}
+        ${champ("Commentaire", "commentaire", ot.commentaire || "", "textarea")}
+      </div>`, [
+      { texte: "Annuler" },
+      { texte: "Enregistrer", classe: "principal", action: async f => {
+        const d = donneesFormulaire(f);
+        if (d.responsable_id) d.responsable_id = parseInt(d.responsable_id);
+        await api(`/api/ordres-travail/${otId}`, { method: "PUT", json: d });
+        notifier("Ordre de travail mis à jour", "succes");
+        fermerModales(); voirOT(otId);
+      } },
+    ]);
+  });
+}
+
+async function supprimerOT(otId) {
+  if (!confirm("Supprimer cet ordre de travail ? Les gammes restent planifiées.")) return;
+  await api(`/api/ordres-travail/${otId}`, { method: "DELETE" });
+  notifier("Ordre de travail supprimé", "succes");
+  location.hash = "/ordres-travail";
+}
+
+// --------------------------------------------------------------------------
+// Charge des intervenants (§20) et compétences (§21)
+// --------------------------------------------------------------------------
+async function pageCharge(params) {
+  const debut = (params && params.get("debut")) || aujourdhui();
+  const d = await api(`/api/charge?debut=${debut}&jours=7`);
+  const jourCourt = iso => {
+    const j = new Date(iso + "T00:00:00");
+    return ["DIM", "LUN", "MAR", "MER", "JEU", "VEN", "SAM"][j.getDay()] + " " + iso.slice(8, 10);
+  };
+  const decaler = n => {
+    const j = new Date(debut + "T00:00:00"); j.setDate(j.getDate() + n);
+    location.hash = `/charge?debut=${j.toISOString().slice(0, 10)}`;
+  };
+  window._decalerCharge = decaler;
+
+  $("#page").innerHTML = `
+    <h2 class="titre-page">Charge des intervenants</h2>
+    <p class="description">Capacité de référence : ${Math.round(d.capacite_jour / 60)} h par jour et
+      par personne. 🔴 surcharge · 🟠 charge élevée · 🟢 charge normale</p>
+    <div class="barre-actions">
+      <button onclick="_decalerCharge(-7)">← Semaine précédente</button>
+      <button onclick="location.hash='/charge'">Aujourd'hui</button>
+      <button onclick="_decalerCharge(7)">Semaine suivante →</button>
+    </div>
+    <div class="carte"><div class="tableau-boite"><table><thead><tr>
+      <th>Intervenant</th>${d.dates.map(j => `<th>${jourCourt(j)}</th>`).join("")}
+      <th>Total</th><th>Taux</th></tr></thead><tbody>
+      ${d.intervenants.map(u => `<tr>
+        <td><b>${h(u.nom)}</b><div class="mini">${h(u.role)}</div></td>
+        ${u.jours.map(j => `<td class="charge-${j.niveau}">
+          ${NIVEAUX_CHARGE[j.niveau]} ${j.minutes ? h(j.texte) : "—"}</td>`).join("")}
+        <td><b>${h(u.total_texte)}</b></td>
+        <td>${u.taux} %</td></tr>`).join("")}
+      <tr><td><i>Non affecté</i></td>
+        ${d.non_affecte.map(j => `<td class="${j.minutes ? "charge-elevee" : ""}">
+          ${j.minutes ? h(j.texte) : "—"}</td>`).join("")}
+        <td colspan="2">${d.total_non_affecte ? "à répartir" : ""}</td></tr>
+    </tbody></table></div></div>
+    <div class="carte"><h3>Compétences</h3>
+      <p class="mini">Les compétences servent à proposer les bons intervenants pour chaque gamme.</p>
+      <div id="zone-competences">Chargement…</div></div>`;
+
+  const lignes = await Promise.all(d.intervenants.map(async u => {
+    const comps = await api(`/api/utilisateurs/${u.intervenant_id}/competences`);
+    return `<tr><td><b>${h(u.nom)}</b></td>
+      <td>${comps.length ? comps.map(c =>
+        `<span class="etiquette et-bleu">${h(c.competence)} (${h(c.niveau)})</span>`).join(" ")
+        : '<span class="mini">aucune compétence renseignée</span>'}</td>
+      <td class="actions"><button class="petit" onclick="modaleCompetences(${u.intervenant_id},
+        '${h(u.nom).replace(/'/g, "\\'")}')">✏️ Modifier</button></td></tr>`;
+  }));
+  $("#zone-competences").innerHTML =
+    `<div class="tableau-boite"><table><tbody>${lignes.join("")}</tbody></table></div>`;
+}
+
+async function modaleCompetences(utilisateurId, nom) {
+  const actuelles = await api(`/api/utilisateurs/${utilisateurId}/competences`);
+  const parNom = Object.fromEntries(actuelles.map(c => [c.competence, c.niveau]));
+  ouvrirModale(`Compétences — ${nom}`, `
+    <div>${COMPETENCES.map(c => `
+      <div class="ligne-competence" style="display:flex;gap:10px;align-items:center;margin:4px 0">
+        <label style="flex:1"><input type="checkbox" class="comp-case" value="${c}"
+          ${parNom[c] ? "checked" : ""}> ${c}</label>
+        <select class="comp-niveau" data-comp="${c}">
+          ${["debutant", "confirme", "expert"].map(n =>
+            `<option value="${n}" ${parNom[c] === n ? "selected" : ""}>${n}</option>`).join("")}
+        </select>
+      </div>`).join("")}</div>`, [
+    { texte: "Annuler" },
+    { texte: "Enregistrer", classe: "principal", action: async () => {
+      const competences = $$(".comp-case").filter(c => c.checked).map(c => ({
+        competence: c.value,
+        niveau: $(`.comp-niveau[data-comp="${c.value}"]`).value }));
+      await api(`/api/utilisateurs/${utilisateurId}/competences`,
+        { method: "PUT", json: { competences } });
+      notifier("Compétences enregistrées", "succes");
+      fermerModales(); router();
+    } },
+  ]);
+}
+
+// --------------------------------------------------------------------------
+// Plan annuel (§23)
+// --------------------------------------------------------------------------
+async function pagePlanAnnuel(params) {
+  const annee = parseInt((params && params.get("annee")) || new Date().getFullYear());
+  const d = await api(`/api/plan-annuel?annee=${annee}`);
+  const cellule = c => {
+    const classes = ["intensite-0", "intensite-1", "intensite-2", "intensite-3"];
+    return `<td class="${classes[c.intensite]}" title="${c.nb} intervention(s) — ${h(c.texte)}">
+      ${c.nb ? `<b>${c.nb}</b>` : ""}</td>`;
+  };
+  $("#page").innerHTML = `
+    <h2 class="titre-page">Plan annuel de maintenance ${annee}</h2>
+    <p class="description">Répartition mensuelle des interventions planifiées — permet de repérer
+      les périodes surchargées.</p>
+    <div class="barre-actions">
+      <button onclick="location.hash='/plan-annuel?annee=${annee - 1}'">← ${annee - 1}</button>
+      <button onclick="location.hash='/plan-annuel?annee=${annee + 1}'">${annee + 1} →</button>
+      <button onclick="window.print()">🖨️ Imprimer</button>
+    </div>
+    <div class="carte"><div class="tableau-boite"><table class="plan-annuel"><thead><tr>
+      <th>Machine</th>${d.mois.map(m => `<th>${m}</th>`).join("")}<th>Total</th></tr></thead>
+      <tbody>${d.machines.map(m => `<tr>
+        <td><b>${h(m.machine_code ? m.machine_code + " " : "")}${h(m.machine_nom)}</b>
+          <div class="mini">${etiquetteCriticite(m.criticite)}</div></td>
+        ${m.mois.map(cellule).join("")}
+        <td><b>${m.total}</b><div class="mini">${h(m.total_texte)}</div></td></tr>`).join("")
+      || `<tr><td colspan="14" class="vide">Aucune intervention planifiée en ${annee}</td></tr>`}
+      </tbody>
+      <tfoot><tr><th>Charge mensuelle</th>
+        ${d.charge_mensuelle.map(c => `<th class="${c.surcharge ? "charge-surcharge" : ""}">
+          ${c.nb || ""}<div class="mini">${c.minutes ? h(c.texte) : ""}</div></th>`).join("")}
+        <th></th></tr></tfoot>
+    </table></div></div>`;
+}
+
+// --------------------------------------------------------------------------
+// KPI et écarts de temps (§31, §35)
+// --------------------------------------------------------------------------
+async function pageKPI(params) {
+  const k = await api("/api/kpi");
+  const e = await api("/api/ecarts-temps");
+  const p = k.preventif;
+  const carte = (classe, valeur, libelle) => `
+    <div class="indicateur ${classe}"><div class="valeur">${valeur}</div>
+      <div class="libelle">${libelle}</div></div>`;
+  $("#page").innerHTML = `
+    <h2 class="titre-page">KPI & écarts</h2>
+    <p class="description">Période analysée : du ${frDate(k.debut)} au ${frDate(k.fin)}</p>
+
+    <h3>Maintenance préventive</h3>
+    <div class="grille k4" style="margin-bottom:16px">
+      ${carte("vert", p.taux_realisation + " %", "Taux de réalisation")}
+      ${carte("rouge", p.taux_retard + " %", "Taux de retard")}
+      ${carte("bleu", p.prevues, "Tâches prévues")}
+      ${carte("vert", p.realisees, "Tâches réalisées")}
+      ${carte("orange", p.reportees, "Reportées")}
+      ${carte("rouge", p.en_retard, "En retard")}
+      ${carte("jaune", p.a_planifier, "À planifier")}
+      ${carte("bleu", k.preventif_vs_correctif.part_preventif + " %", "Part du préventif")}
+    </div>
+
+    <h3>Temps prévu / temps réel</h3>
+    <div class="grille k4" style="margin-bottom:16px">
+      ${carte("bleu", h(k.temps.prevu_texte), "Temps prévu")}
+      ${carte("orange", h(k.temps.reel_texte), "Temps réel")}
+      ${carte(k.temps.ecart > 0 ? "rouge" : "vert",
+        (k.temps.ecart >= 0 ? "+" : "−") + Math.abs(k.temps.ecart) + " min", "Écart total")}
+      ${carte(k.temps.ecart_pourcent > 0 ? "rouge" : "vert", k.temps.ecart_pourcent + " %", "Écart relatif")}
+    </div>
+    ${e.par_gamme.length ? `<div class="carte">
+      <h3>Gammes à revoir (§32 optimisation du plan)</h3>
+      <div class="tableau-boite"><table><thead><tr>
+        <th>Gamme</th><th>Opération</th><th>Machine</th><th>Prévu</th><th>Réel moyen</th>
+        <th>Écart</th><th>Interventions</th><th>Recommandation</th></tr></thead><tbody>
+      ${e.par_gamme.map(g => `<tr>
+        <td><b>${h(g.code_gamme || "")}</b></td><td>${h(g.nom)}</td><td>${h(g.machine_nom)}</td>
+        <td>${h(g.duree_prevue_texte)}</td><td>${h(g.moyenne_reelle_texte)}</td>
+        <td class="${g.ecart_moyen > 0 ? "et-rouge" : "et-vert"}">
+          ${g.ecart_moyen >= 0 ? "+" : "−"}${Math.abs(g.ecart_moyen)} min (${g.ecart_pourcent} %)</td>
+        <td>${g.nb}</td>
+        <td>${g.recommandation ? `<button class="petit principal"
+             onclick="appliquerTempsStandard(${g.tache_id}, ${g.moyenne_reelle})">
+             ⚙️ ${h(g.recommandation)}</button>` : "—"}</td></tr>`).join("")}
+      </tbody></table></div></div>` : ""}
+
+    <h3>Anomalies</h3>
+    <div class="grille k4" style="margin-bottom:16px">
+      ${carte("bleu", k.anomalies.total, "Total sur la période")}
+      ${carte("rouge", k.anomalies.critiques, "Critiques ouvertes")}
+      ${carte("orange", k.anomalies.ouvertes, "Ouvertes")}
+      ${carte("vert", k.anomalies.resolues, "Résolues")}
+    </div>
+
+    <div class="carte"><h3>Par machine</h3>
+      <div class="tableau-boite"><table><thead><tr>
+        <th>Machine</th><th>Criticité</th><th>Interventions</th><th>Pannes</th>
+        <th>Temps d'arrêt</th></tr></thead><tbody>
+      ${k.machines.map(m => `<tr><td>${h(m.code ? m.code + " " : "")}${h(m.nom)}</td>
+        <td>${etiquetteCriticite(m.criticite)}</td><td>${m.nb_interventions}</td>
+        <td>${m.nb_pannes}</td><td>${h(m.temps_arret_texte)}</td></tr>`).join("")}
+      </tbody></table></div></div>`;
+}
+
+async function appliquerTempsStandard(tacheId, minutes) {
+  if (!confirm(`Retenir ${minutes} min comme durée interne pour cette gamme ?\n`
+    + "La durée constructeur reste conservée séparément.")) return;
+  await api(`/api/taches/${tacheId}`, { method: "PUT", json: {
+    duree_interne: minutes,
+    justification: "Ajustement d'après l'écart constaté entre temps prévu et temps réel" } });
+  notifier("Durée interne mise à jour", "succes");
+  router();
+}

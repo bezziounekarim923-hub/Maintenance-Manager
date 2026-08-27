@@ -246,3 +246,24 @@ textarea { min-height: 80px; resize: vertical; }
 @media (max-width: 700px) {
   .assistant-etape { flex-direction: column; align-items: flex-start; }
 }
+
+/* --- Bureau des méthodes --- */
+.etiquette.crit-critique { background: #fde8e8; color: #a4232a; }
+.etiquette.crit-importante { background: #fdf0e3; color: #a15c12; }
+.etiquette.crit-normale { background: #fdf9e3; color: #8a7514; }
+.etiquette.crit-faible { background: #e9f7ec; color: #1f7a3d; }
+
+td.charge-surcharge, th.charge-surcharge { background: #fde8e8; color: #a4232a; font-weight: 600; }
+td.charge-elevee { background: #fdf0e3; color: #a15c12; }
+td.charge-normale { color: #4a5a6a; }
+
+tr.ligne-retard td { background: #fff5f5; }
+
+table.plan-annuel th, table.plan-annuel td { text-align: center; }
+table.plan-annuel td:first-child, table.plan-annuel th:first-child { text-align: left; }
+.intensite-0 { background: #fff; }
+.intensite-1 { background: #dff0e0; }
+.intensite-2 { background: #a8dcb0; }
+.intensite-3 { background: #4fae63; color: #fff; }
+
+.ligne-competence select { max-width: 140px; }
