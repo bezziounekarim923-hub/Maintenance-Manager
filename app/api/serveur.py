@@ -105,6 +105,79 @@ def tableau_de_bord(u: dict = Depends(utilisateur_courant)):
     }
 
 
+@app.get("/api/prochaine-etape")
+def prochaine_etape(u: dict = Depends(utilisateur_courant)):
+    """Assistant : indique au responsable la prochaine action concrète à faire.
+
+    Le parcours du logiciel est toujours le même :
+    machine -> manuel -> analyse -> validation -> planning -> affectation -> intervention.
+    """
+    def compter(sql: str, params: tuple = ()) -> int:
+        r = db.query_one(f"SELECT COUNT(*) AS n FROM {sql}", params)
+        return r["n"] if r else 0
+
+    machines = compter("machines")
+    manuels = compter("manuels")
+    manuels_non_analyses = compter(
+        "manuels m WHERE NOT EXISTS (SELECT 1 FROM taches t WHERE t.manuel_id = m.id)")
+    proposees = compter("taches WHERE statut = 'proposee'")
+    validees_non_planifiees = compter(
+        "taches t WHERE t.statut = 'validee' AND NOT EXISTS"
+        " (SELECT 1 FROM planning p WHERE p.tache_id = t.id AND p.statut IN ('planifiee','en_cours'))")
+    sans_intervenant = compter(
+        "planning WHERE statut = 'planifiee' AND intervenant_id IS NULL")
+    planifiees = compter("planning WHERE statut = 'planifiee'")
+
+    if machines == 0:
+        etape = ("1", "Créer votre première machine",
+                 "Aucune machine n'est enregistrée. Commencez par créer la machine à entretenir.",
+                 "➕ Créer une machine", "/machines")
+    elif manuels == 0:
+        etape = ("2", "Importer le manuel de maintenance (PDF)",
+                 "Aucun manuel importé. Importez le PDF du fabricant et rattachez-le à la machine.",
+                 "📚 Importer un manuel", "/manuels")
+    elif manuels_non_analyses:
+        etape = ("3", f"Analyser {manuels_non_analyses} manuel(s) importé(s)",
+                 "Le manuel est importé mais pas encore analysé : lancez l'analyse pour en "
+                 "extraire les tâches proposées.",
+                 "🔍 Analyser le manuel", "/manuels")
+    elif proposees:
+        etape = ("4", f"Valider {proposees} tâche(s) proposée(s)",
+                 "Les tâches extraites du manuel attendent votre validation. Tant qu'elles ne "
+                 "sont pas validées, elles n'apparaissent pas dans le planning.",
+                 "✅ Valider les tâches", "/taches?statut=proposee")
+    elif validees_non_planifiees:
+        etape = ("5", f"Planifier {validees_non_planifiees} tâche(s) validée(s)",
+                 "Des tâches validées n'ont pas encore d'échéance. Lancez la planification "
+                 "automatique pour créer les prochaines dates.",
+                 "📅 Planifier maintenant", "/planning")
+    elif sans_intervenant:
+        etape = ("6", f"Affecter un intervenant à {sans_intervenant} intervention(s)",
+                 "Les échéances sont planifiées : désignez maintenant qui doit les réaliser.",
+                 "👷 Affecter les intervenants", "/planning")
+    elif planifiees:
+        etape = ("7", "Réaliser les interventions planifiées",
+                 "Tout est prêt : ouvrez la maintenance du jour, remplissez la checklist et "
+                 "clôturez l'intervention.",
+                 "🔔 Maintenance du jour", "/aujourdhui")
+    else:
+        etape = ("", "Tout est à jour",
+                 "Aucune action en attente. Importez un nouveau manuel ou consultez l'historique.",
+                 "📚 Manuels", "/manuels")
+
+    numero, titre, explication, bouton, lien = etape
+    return {
+        "numero": numero, "titre": titre, "explication": explication,
+        "bouton": bouton, "lien": lien,
+        "compteurs": {
+            "machines": machines, "manuels": manuels,
+            "manuels_non_analyses": manuels_non_analyses, "taches_proposees": proposees,
+            "taches_non_planifiees": validees_non_planifiees,
+            "sans_intervenant": sans_intervenant, "planifiees": planifiees,
+        },
+    }
+
+
 @app.get("/api/alertes")
 def api_alertes(u: dict = Depends(utilisateur_courant)):
     return alertes_mod.toutes_les_alertes()

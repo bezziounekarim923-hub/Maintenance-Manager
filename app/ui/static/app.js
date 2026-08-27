@@ -264,7 +264,17 @@ function router() {
 // --------------------------------------------------------------------------
 async function pageTableauDeBord() {
   const d = await api("/api/tableau-de-bord");
+  const etape = await api("/api/prochaine-etape").catch(() => null);
   const i = d.indicateurs;
+  const bandeauEtape = etape ? `
+    <div class="assistant-etape">
+      <div class="numero">${etape.numero || "✓"}</div>
+      <div class="texte">
+        <div class="titre">Que dois-je faire maintenant ? — ${h(etape.titre)}</div>
+        <div class="explication">${h(etape.explication)}</div>
+      </div>
+      <button class="principal" onclick="location.hash='${etape.lien}'">${h(etape.bouton)}</button>
+    </div>` : "";
   const carte = (classe, valeur, libelle, lien) => `
     <div class="indicateur ${classe} ${lien ? "cliquable" : ""}"
          ${lien ? `onclick="location.hash='${lien}'"` : ""}>
@@ -272,6 +282,7 @@ async function pageTableauDeBord() {
   $("#page").innerHTML = `
     <h2 class="titre-page">Tableau de bord maintenance</h2>
     <p class="description">Vue d'ensemble au ${frDate(aujourdhui())}</p>
+    ${bandeauEtape}
     <div class="grille k4" style="margin-bottom:16px">
       ${carte("rouge", i.en_retard, "🔴 En retard", "/aujourdhui")}
       ${carte("orange", i.aujourdhui, "🟠 Aujourd'hui", "/aujourdhui")}

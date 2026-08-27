@@ -13,6 +13,13 @@ CHARGEMENT DU MANUEL → ANALYSE → TÂCHES DÉTECTÉES → VALIDATION → PLAN
 
 ---
 
+## 🟢 Par où commencer ?
+
+Lisez **[docs/DEMARRAGE_RAPIDE.md](docs/DEMARRAGE_RAPIDE.md)** : le parcours complet en 7 étapes
+(machine → manuel → analyse → **validation** → planning → affectation → intervention).
+Dans l'application, le tableau de bord affiche en permanence un bandeau
+« Que dois-je faire maintenant ? » qui indique l'étape en cours.
+
 ## Sommaire
 
 - [Fonctionnalités](#fonctionnalités)

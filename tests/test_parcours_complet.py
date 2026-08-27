@@ -143,3 +143,11 @@ def test_droits_intervenant(client):
         c.post("/api/connexion", json={"identifiant": "ahmed", "mot_de_passe": "test"})
         assert c.get("/api/planning").status_code == 200
         assert c.post("/api/machines", json={"nom": "X"}).status_code == 403
+
+
+def test_assistant_prochaine_etape(client):
+    """L'assistant du tableau de bord indique toujours l'action suivante."""
+    etape = client.get("/api/prochaine-etape").json()
+    assert etape["titre"] and etape["explication"] and etape["lien"]
+    assert set(etape["compteurs"]) >= {"machines", "manuels", "taches_proposees",
+                                       "sans_intervenant", "planifiees"}
