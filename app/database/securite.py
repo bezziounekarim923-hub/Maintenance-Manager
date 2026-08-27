@@ -15,8 +15,11 @@ PERMISSIONS = {
     "responsable": {
         "machines", "manuels", "taches", "planning", "interventions",
         "anomalies", "rapports", "compteurs", "alertes", "recherche",
+        # Bureau des méthodes
+        "arrets", "ordres_travail", "charge", "competences", "kpi", "pannes", "pieces",
     },
-    "intervenant": {"interventions", "anomalies", "planning:lecture", "recherche"},
+    "intervenant": {"interventions", "anomalies", "planning:lecture", "recherche",
+                    "ordres_travail:lecture", "pannes"},
 }
 
 

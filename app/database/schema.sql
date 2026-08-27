@@ -24,6 +24,11 @@ CREATE TABLE IF NOT EXISTS machines (
     site TEXT,
     atelier TEXT,
     ligne_production TEXT,
+    code TEXT,                           -- code machine (ex: M001)
+    designation TEXT,
+    localisation TEXT,
+    fabricant TEXT,
+    criticite TEXT NOT NULL DEFAULT 'normale', -- critique|importante|normale|faible
     date_mise_en_service TEXT,
     etat TEXT NOT NULL DEFAULT 'en_service', -- en_service|maintenance|arret_planifie|en_panne|hors_service
     photo TEXT,
@@ -70,6 +75,7 @@ CREATE TABLE IF NOT EXISTS taches (
     machine_id INTEGER NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
     manuel_id INTEGER REFERENCES manuels(id) ON DELETE SET NULL,
     numero_fiche TEXT,                   -- N° de maintenance dans le manuel (ex: 47)
+    code_gamme TEXT,                     -- code de la gamme de maintenance (ex: GM-0047)
     nom TEXT NOT NULL,
     type_maintenance TEXT,               -- Nettoyage, Contrôle, Graissage, Remplacement...
     categorie TEXT NOT NULL DEFAULT 'preventive', -- preventive | corrective | urgente
@@ -80,7 +86,16 @@ CREATE TABLE IF NOT EXISTS taches (
     frequence_texte TEXT,                -- texte brut issu du manuel
     condition_declenchement TEXT,        -- après anomalie / selon état / selon mesure
     compteur_id INTEGER REFERENCES compteurs(id) ON DELETE SET NULL,
-    duree_prevue INTEGER,                -- minutes
+    duree_prevue INTEGER,                -- minutes (donnée constructeur)
+    nb_intervenants INTEGER NOT NULL DEFAULT 1,
+    competence TEXT,                     -- mecanique|electrique|hydraulique|pneumatique|automatisme|instrumentation|autre
+    -- Règle interne de l'entreprise (distincte de la recommandation constructeur, cf. §41)
+    frequence_interne_valeur REAL,
+    frequence_interne_unite TEXT,
+    duree_interne INTEGER,               -- minutes retenues par le bureau des méthodes
+    jour_prefere TEXT,                   -- lundi|mardi|... : jour d'arrêt hebdomadaire
+    regle_interne TEXT,                  -- description de la règle interne
+    justification TEXT,                  -- justification d'une modification / suppression
     etat_machine_requis TEXT,
     materiel TEXT,
     epi TEXT,
@@ -121,6 +136,12 @@ CREATE TABLE IF NOT EXISTS planning (
     heure_prevue TEXT DEFAULT '08:00',
     intervenant_id INTEGER REFERENCES utilisateurs(id) ON DELETE SET NULL,
     seuil_compteur REAL,                 -- échéance compteur si fréquence compteur
+    date_initiale TEXT,                  -- date d'origine conservée en cas de report (§27)
+    motif_report TEXT,
+    reporte_par INTEGER REFERENCES utilisateurs(id) ON DELETE SET NULL,
+    date_report TEXT,
+    arret_id INTEGER REFERENCES arrets(id) ON DELETE SET NULL,
+    ordre_travail_id INTEGER REFERENCES ordres_travail(id) ON DELETE SET NULL,
     statut TEXT NOT NULL DEFAULT 'planifiee', -- planifiee|en_cours|realisee|non_realisee|reportee|annulee
     priorite TEXT NOT NULL DEFAULT 'normale',
     commentaire TEXT,
@@ -181,6 +202,7 @@ CREATE TABLE IF NOT EXISTS pieces_jointes (
     type_parent TEXT NOT NULL,           -- intervention|anomalie|machine
     parent_id INTEGER NOT NULL,
     type_fichier TEXT NOT NULL DEFAULT 'photo', -- photo|document
+    categorie TEXT NOT NULL DEFAULT 'autre',    -- avant|apres|anomalie|autre
     nom TEXT NOT NULL,
     fichier TEXT NOT NULL,
     date_ajout TEXT NOT NULL DEFAULT (datetime('now'))
@@ -196,6 +218,85 @@ CREATE TABLE IF NOT EXISTS historique (
     details TEXT
 );
 
+-- Arrêts machine planifiés : fenêtres pendant lesquelles les travaux sont possibles (§18)
+CREATE TABLE IF NOT EXISTS arrets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    machine_id INTEGER NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+    libelle TEXT,
+    date_arret TEXT NOT NULL,            -- YYYY-MM-DD
+    heure_debut TEXT NOT NULL DEFAULT '08:00',
+    heure_fin TEXT NOT NULL DEFAULT '16:00',
+    type_arret TEXT NOT NULL DEFAULT 'planifie', -- planifie|hebdomadaire|production|exceptionnel
+    commentaire TEXT,
+    date_creation TEXT NOT NULL DEFAULT (datetime('now')),
+    cree_par INTEGER REFERENCES utilisateurs(id) ON DELETE SET NULL
+);
+
+-- Ordres de travail : regroupement de plusieurs gammes sur un même créneau (§19, §24)
+CREATE TABLE IF NOT EXISTS ordres_travail (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    numero TEXT NOT NULL UNIQUE,         -- OT-2026-00125
+    machine_id INTEGER NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+    arret_id INTEGER REFERENCES arrets(id) ON DELETE SET NULL,
+    date_prevue TEXT NOT NULL,
+    heure_debut TEXT DEFAULT '08:00',
+    heure_fin TEXT,
+    responsable_id INTEGER REFERENCES utilisateurs(id) ON DELETE SET NULL,
+    priorite TEXT NOT NULL DEFAULT 'normale',
+    statut TEXT NOT NULL DEFAULT 'ouvert', -- ouvert|en_cours|termine|annule
+    duree_estimee INTEGER,               -- minutes (somme des gammes)
+    commentaire TEXT,
+    date_creation TEXT NOT NULL DEFAULT (datetime('now')),
+    cree_par INTEGER REFERENCES utilisateurs(id) ON DELETE SET NULL
+);
+
+-- Compétences des intervenants (§21)
+CREATE TABLE IF NOT EXISTS competences (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    utilisateur_id INTEGER NOT NULL REFERENCES utilisateurs(id) ON DELETE CASCADE,
+    competence TEXT NOT NULL,
+    niveau TEXT NOT NULL DEFAULT 'confirme', -- debutant|confirme|expert
+    UNIQUE(utilisateur_id, competence)
+);
+
+-- Maintenance corrective : déclaration de panne (§42)
+CREATE TABLE IF NOT EXISTS pannes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    machine_id INTEGER NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+    description TEXT NOT NULL,
+    composant TEXT,
+    gravite TEXT NOT NULL DEFAULT 'majeure',
+    diagnostic TEXT,
+    reparation TEXT,
+    arret_production INTEGER NOT NULL DEFAULT 0,   -- minutes d'arrêt
+    intervention_id INTEGER REFERENCES interventions(id) ON DELETE SET NULL,
+    statut TEXT NOT NULL DEFAULT 'declaree', -- declaree|diagnostic|en_reparation|reparee|validee
+    date_declaration TEXT NOT NULL DEFAULT (datetime('now')),
+    date_reparation TEXT,
+    declaree_par INTEGER REFERENCES utilisateurs(id) ON DELETE SET NULL,
+    validee_par INTEGER REFERENCES utilisateurs(id) ON DELETE SET NULL
+);
+
+-- Pièces de rechange (§43)
+CREATE TABLE IF NOT EXISTS pieces (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    reference TEXT NOT NULL,
+    designation TEXT NOT NULL,
+    stock REAL NOT NULL DEFAULT 0,
+    seuil_minimum REAL NOT NULL DEFAULT 0,
+    unite TEXT DEFAULT 'u',
+    emplacement TEXT,
+    UNIQUE(reference)
+);
+
+CREATE TABLE IF NOT EXISTS pieces_taches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tache_id INTEGER NOT NULL REFERENCES taches(id) ON DELETE CASCADE,
+    piece_id INTEGER NOT NULL REFERENCES pieces(id) ON DELETE CASCADE,
+    quantite REAL NOT NULL DEFAULT 1,
+    UNIQUE(tache_id, piece_id)
+);
+
 CREATE TABLE IF NOT EXISTS parametres (
     cle TEXT PRIMARY KEY,
     valeur TEXT
@@ -205,3 +306,5 @@ CREATE INDEX IF NOT EXISTS idx_planning_date ON planning(date_prevue, statut);
 CREATE INDEX IF NOT EXISTS idx_taches_machine ON taches(machine_id, statut);
 CREATE INDEX IF NOT EXISTS idx_interventions_machine ON interventions(machine_id, date_intervention);
 CREATE INDEX IF NOT EXISTS idx_anomalies_etat ON anomalies(etat, gravite);
+CREATE INDEX IF NOT EXISTS idx_arrets_date ON arrets(date_arret, machine_id);
+CREATE INDEX IF NOT EXISTS idx_ot_date ON ordres_travail(date_prevue, statut);

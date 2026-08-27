@@ -19,6 +19,7 @@ from app.config import (
 from app.database import db, sauvegarde
 from app.database.securite import a_le_droit, hacher_mot_de_passe, verifier_mot_de_passe
 from app.maintenance import taches as taches_mod
+from app.methodes import bureau, indicateurs
 from app.manuals import service as manuels_mod
 from app.planning import planificateur
 from app.reports import pdf_export, rapports
@@ -194,9 +195,10 @@ def api_recherche(q: str, u: dict = Depends(utilisateur_courant)):
 # Machines & compteurs
 # --------------------------------------------------------------------------- #
 
-CHAMPS_MACHINE = ("nom", "reference", "marque", "modele", "numero_serie", "numero_interne",
-                  "site", "atelier", "ligne_production", "date_mise_en_service", "etat",
-                  "photo", "commentaire")
+CHAMPS_MACHINE = ("nom", "code", "designation", "reference", "marque", "modele",
+                  "numero_serie", "numero_interne", "fabricant", "site", "atelier",
+                  "ligne_production", "localisation", "criticite", "date_mise_en_service",
+                  "etat", "photo", "commentaire")
 
 
 @app.get("/api/machines")
@@ -750,6 +752,173 @@ def creer_sauvegarde(u: dict = Depends(exiger("sauvegardes"))):
 def restaurer_sauvegarde(donnees: dict = Body(...), u: dict = Depends(exiger("sauvegardes"))):
     sauvegarde.restaurer(donnees["nom"])
     return {"ok": True}
+
+
+# --------------------------------------------------------------------------- #
+# Bureau des méthodes : arrêts, ordres de travail, charge, compétences
+# --------------------------------------------------------------------------- #
+
+
+@app.get("/api/arrets")
+def api_arrets(machine_id: int | None = None, depuis: str | None = None,
+               u: dict = Depends(utilisateur_courant)):
+    return bureau.lister_arrets(machine_id, depuis)
+
+
+@app.post("/api/arrets")
+def api_creer_arret(donnees: dict = Body(...), u: dict = Depends(exiger("arrets"))):
+    if not donnees.get("machine_id") or not donnees.get("date_arret"):
+        raise HTTPException(400, "Machine et date de l'arrêt obligatoires")
+    return {"id": bureau.creer_arret(donnees, u["id"])}
+
+
+@app.get("/api/arrets/{arret_id}")
+def api_arret(arret_id: int, u: dict = Depends(utilisateur_courant)):
+    arret = bureau.get_arret(arret_id)
+    if not arret:
+        raise HTTPException(404, "Arrêt introuvable")
+    return arret
+
+
+@app.put("/api/arrets/{arret_id}")
+def api_modifier_arret(arret_id: int, donnees: dict = Body(...),
+                       u: dict = Depends(exiger("arrets"))):
+    bureau.modifier_arret(arret_id, donnees, u["id"])
+    return {"ok": True}
+
+
+@app.delete("/api/arrets/{arret_id}")
+def api_supprimer_arret(arret_id: int, u: dict = Depends(exiger("arrets"))):
+    bureau.supprimer_arret(arret_id, u["id"])
+    return {"ok": True}
+
+
+@app.get("/api/arrets/{arret_id}/taches-realisables")
+def api_taches_realisables(arret_id: int, marge_jours: int = 30,
+                           u: dict = Depends(exiger("arrets"))):
+    try:
+        return bureau.taches_realisables(arret_id, marge_jours)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.post("/api/arrets/{arret_id}/affecter")
+def api_affecter_arret(arret_id: int, donnees: dict = Body(...),
+                       u: dict = Depends(exiger("arrets"))):
+    try:
+        return bureau.affecter_a_arret(arret_id, donnees.get("planning_ids", []), u["id"])
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/ordres-travail")
+def api_ordres_travail(statut: str | None = None, machine_id: int | None = None,
+                       debut: str | None = None, fin: str | None = None,
+                       u: dict = Depends(utilisateur_courant)):
+    return bureau.lister_ordres_travail(statut, machine_id, debut, fin)
+
+
+@app.post("/api/ordres-travail")
+def api_creer_ot(donnees: dict = Body(...), u: dict = Depends(exiger("ordres_travail"))):
+    try:
+        return bureau.creer_ordre_travail(donnees, u["id"])
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/ordres-travail/{ot_id}")
+def api_ot(ot_id: int, u: dict = Depends(utilisateur_courant)):
+    ot = bureau.get_ordre_travail(ot_id)
+    if not ot:
+        raise HTTPException(404, "Ordre de travail introuvable")
+    return ot
+
+
+@app.put("/api/ordres-travail/{ot_id}")
+def api_modifier_ot(ot_id: int, donnees: dict = Body(...),
+                    u: dict = Depends(exiger("ordres_travail"))):
+    bureau.modifier_ordre_travail(ot_id, donnees, u["id"])
+    return bureau.get_ordre_travail(ot_id)
+
+
+@app.delete("/api/ordres-travail/{ot_id}")
+def api_supprimer_ot(ot_id: int, u: dict = Depends(exiger("ordres_travail"))):
+    bureau.supprimer_ordre_travail(ot_id, u["id"])
+    return {"ok": True}
+
+
+@app.get("/api/export/ordre-travail/{ot_id}")
+def api_export_ot(ot_id: int, u: dict = Depends(utilisateur_courant)):
+    ot = bureau.get_ordre_travail(ot_id)
+    if not ot:
+        raise HTTPException(404, "Ordre de travail introuvable")
+    chemin = pdf_export.ordre_travail_pdf(ot)
+    return FileResponse(chemin, media_type="application/pdf", filename=Path(chemin).name)
+
+
+@app.get("/api/charge")
+def api_charge(debut: str | None = None, jours: int = 7,
+               u: dict = Depends(exiger("charge"))):
+    return bureau.charge_intervenants(debut, jours)
+
+
+@app.get("/api/utilisateurs/{utilisateur_id}/competences")
+def api_competences(utilisateur_id: int, u: dict = Depends(utilisateur_courant)):
+    return bureau.competences_de(utilisateur_id)
+
+
+@app.put("/api/utilisateurs/{utilisateur_id}/competences")
+def api_definir_competences(utilisateur_id: int, donnees: dict = Body(...),
+                            u: dict = Depends(exiger("competences"))):
+    bureau.definir_competences(utilisateur_id, donnees.get("competences", []))
+    db.journaliser("utilisateur", utilisateur_id, "competences",
+                   ", ".join(str(c) for c in donnees.get("competences", [])), u["id"])
+    return {"ok": True}
+
+
+@app.get("/api/taches/{tache_id}/intervenants-compatibles")
+def api_intervenants_compatibles(tache_id: int, jour: str | None = None,
+                                 u: dict = Depends(utilisateur_courant)):
+    return bureau.intervenants_compatibles(tache_id, jour)
+
+
+@app.post("/api/planning/{planning_id}/reporter")
+def api_reporter(planning_id: int, donnees: dict = Body(...),
+                 u: dict = Depends(exiger("planning"))):
+    try:
+        return bureau.reporter(planning_id, donnees.get("nouvelle_date"),
+                               donnees.get("motif", ""), u["id"], donnees.get("commentaire"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/reports")
+def api_historique_reports(machine_id: int | None = None,
+                           u: dict = Depends(utilisateur_courant)):
+    return bureau.historique_reports(machine_id)
+
+
+# --------------------------------------------------------------------------- #
+# Indicateurs du bureau des méthodes
+# --------------------------------------------------------------------------- #
+
+
+@app.get("/api/kpi")
+def api_kpi(debut: str | None = None, fin: str | None = None,
+            u: dict = Depends(exiger("kpi"))):
+    return indicateurs.kpi(debut, fin)
+
+
+@app.get("/api/ecarts-temps")
+def api_ecarts(debut: str | None = None, fin: str | None = None,
+               machine_id: int | None = None, u: dict = Depends(exiger("kpi"))):
+    return indicateurs.ecarts_temps(debut, fin, machine_id)
+
+
+@app.get("/api/plan-annuel")
+def api_plan_annuel(annee: int | None = None, machine_id: int | None = None,
+                    u: dict = Depends(utilisateur_courant)):
+    return indicateurs.plan_annuel(annee, machine_id)
 
 
 @app.get("/api/version")

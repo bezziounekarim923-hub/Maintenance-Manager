@@ -68,6 +68,16 @@ def _tableau(donnees: list[list], largeurs: list[float] | None = None) -> Table:
     return t
 
 
+def _fr(iso: str | None) -> str:
+    """Date ISO -> format français JJ/MM/AAAA."""
+    if not iso:
+        return ""
+    try:
+        return date.fromisoformat(str(iso)[:10]).strftime("%d/%m/%Y")
+    except ValueError:
+        return str(iso)
+
+
 def _p(texte, style=S_TXT) -> Paragraph:
     return Paragraph(str(texte if texte is not None else "").replace("\n", "<br/>"), style)
 
@@ -365,5 +375,84 @@ def exporter_intervention(intervention_id: int) -> Path:
     elements.append(Spacer(1, 8 * mm))
     elements.append(KeepTogether(_p("Signature intervenant : ______________________ &nbsp;&nbsp;"
                                     " Signature responsable : ______________________")))
+    doc.build(elements)
+    return chemin
+
+
+# --------------------------------------------------------------------------- #
+# Ordre de travail (§24)
+# --------------------------------------------------------------------------- #
+
+
+def ordre_travail_pdf(ot: dict) -> Path:
+    """Ordre de travail imprimable : en-tête, travaux regroupés, checklists jointes."""
+    from app.maintenance.taches import get_tache
+
+    doc, chemin = _document(f"ordre_travail_{ot['numero']}.pdf", ot["numero"])
+    elements = _entete(f"ORDRE DE TRAVAIL {ot['numero']}",
+                       f"{ot.get('machine_code') or ''} {ot['machine_nom']}".strip())
+
+    criticites = {"critique": "CRITIQUE", "importante": "Importante",
+                  "normale": "Normale", "faible": "Faible"}
+    entete = [
+        ["Machine", f"{ot.get('machine_code') or ''} {ot['machine_nom']}".strip(),
+         "Date", _fr(ot["date_prevue"])],
+        ["Criticité machine", criticites.get(ot.get("criticite"), ot.get("criticite") or ""),
+         "Horaire", f"{ot.get('heure_debut') or ''} – {ot.get('heure_fin') or ''}"],
+        ["Responsable", ot.get("responsable_nom") or "à désigner",
+         "Priorité", (ot.get("priorite") or "normale").capitalize()],
+        ["Arrêt machine", ot.get("arret_libelle") or "—",
+         "Durée estimée", ot.get("duree_totale_texte") or ""],
+    ]
+    elements.append(_tableau([[_p(f"<b>{c}</b>") if i % 2 == 0 else _p(c)
+                               for i, c in enumerate(ligne)] for ligne in entete],
+                             [32 * mm, 58 * mm, 30 * mm, 60 * mm]))
+    elements.append(Spacer(1, 5 * mm))
+
+    if ot.get("types_travaux"):
+        elements.append(Paragraph("Nature des travaux : " + ", ".join(ot["types_travaux"]),
+                                  S_TXT))
+        elements.append(Spacer(1, 3 * mm))
+
+    elements.append(Paragraph("Travaux à réaliser", S_H2))
+    lignes = [[_p("<b>Gamme</b>"), _p("<b>Opération</b>"), _p("<b>Type</b>"),
+               _p("<b>Durée</b>"), _p("<b>État machine requis</b>"), _p("<b>Intervenant</b>")]]
+    for l in ot.get("lignes", []):
+        lignes.append([_p(l.get("code_gamme") or ""), _p(l["nom"]),
+                       _p(l.get("type_maintenance") or ""), _p(l.get("duree_texte") or ""),
+                       _p(l.get("etat_machine_requis") or ""), _p(l.get("intervenant_nom") or "")])
+    lignes.append([_p(""), _p("<b>TOTAL</b>"), _p(""), _p(f"<b>{ot['duree_totale_texte']}</b>"),
+                   _p(""), _p("")])
+    elements.append(_tableau(lignes, [20 * mm, 58 * mm, 22 * mm, 18 * mm, 32 * mm, 30 * mm]))
+    elements.append(Spacer(1, 5 * mm))
+
+    securites = [l for l in ot.get("lignes", []) if l.get("consigne_securite") or l.get("epi")]
+    if securites:
+        elements.append(Paragraph("Consignes de sécurité et EPI", S_H2))
+        for l in securites:
+            texte = f"<b>{l.get('code_gamme') or ''}</b> — "
+            if l.get("epi"):
+                texte += f"EPI : {l['epi']}. "
+            if l.get("consigne_securite"):
+                texte += l["consigne_securite"]
+            elements.append(_p(texte))
+        elements.append(Spacer(1, 4 * mm))
+
+    elements.append(_tableau(
+        [[_p("<b>Visa préparateur</b>"), _p("<b>Visa intervenant</b>"),
+          _p("<b>Visa responsable</b>")], [_p("<br/><br/>"), _p("<br/><br/>"), _p("<br/><br/>")]],
+        [60 * mm, 60 * mm, 60 * mm]))
+
+    # Checklists détaillées de chaque gamme
+    for l in ot.get("lignes", []):
+        tache = get_tache(l["tache_id"])
+        if not tache:
+            continue
+        elements.append(PageBreak())
+        elements.extend(elements_checklist(tache, {
+            "date_prevue": ot["date_prevue"], "heure_prevue": ot.get("heure_debut"),
+            "intervenant_nom": l.get("intervenant_nom") or ot.get("responsable_nom"),
+            "numero_ot": ot["numero"]}))
+
     doc.build(elements)
     return chemin

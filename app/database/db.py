@@ -43,12 +43,39 @@ def _migrer() -> None:
     """Migrations légères : ajout des colonnes manquantes sur une base existante."""
     ajouts = {
         "etapes": [("mesure_limite_type", "TEXT DEFAULT 'min'")],
+        "machines": [("code", "TEXT"), ("designation", "TEXT"), ("localisation", "TEXT"),
+                     ("fabricant", "TEXT"),
+                     ("criticite", "TEXT NOT NULL DEFAULT 'normale'")],
+        "taches": [("code_gamme", "TEXT"), ("nb_intervenants", "INTEGER NOT NULL DEFAULT 1"),
+                   ("competence", "TEXT"), ("frequence_interne_valeur", "REAL"),
+                   ("frequence_interne_unite", "TEXT"), ("duree_interne", "INTEGER"),
+                   ("jour_prefere", "TEXT"), ("regle_interne", "TEXT"),
+                   ("justification", "TEXT")],
+        "planning": [("date_initiale", "TEXT"), ("motif_report", "TEXT"),
+                     ("reporte_par", "INTEGER"), ("date_report", "TEXT"),
+                     ("arret_id", "INTEGER"), ("ordre_travail_id", "INTEGER")],
+        "pieces_jointes": [("categorie", "TEXT NOT NULL DEFAULT 'autre'")],
     }
     for table, colonnes in ajouts.items():
         existantes = {r["name"] for r in query(f"PRAGMA table_info({table})")}
+        if not existantes:
+            continue
         for nom, definition in colonnes:
             if nom not in existantes:
                 execute(f"ALTER TABLE {table} ADD COLUMN {nom} {definition}")
+    # Code de gamme pour les tâches existantes (GM-0047 à partir du n° de fiche)
+    for t in query("SELECT id, numero_fiche FROM taches WHERE code_gamme IS NULL"):
+        execute("UPDATE taches SET code_gamme = ? WHERE id = ?",
+                (code_gamme(t["id"], t.get("numero_fiche")), t["id"]))
+    # Date initiale des occurrences déjà planifiées (traçabilité des reports)
+    execute("UPDATE planning SET date_initiale = date_prevue WHERE date_initiale IS NULL")
+
+
+def code_gamme(tache_id: int, numero_fiche: str | None = None) -> str:
+    """Code d'une gamme de maintenance : GM-0047 (n° de fiche) ou GM-I0012 (interne)."""
+    if numero_fiche and str(numero_fiche).strip().isdigit():
+        return f"GM-{int(numero_fiche):04d}"
+    return f"GM-I{int(tache_id):04d}"
 
 
 def query(sql: str, params: Iterable[Any] = ()) -> list[dict]:
