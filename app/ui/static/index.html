@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Maintenance Manager — Gestion de maintenance préventive</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>🔧</text></svg>">
+</head>
+<body>
+
+<div id="ecran-connexion">
+  <form class="carte-connexion" id="formulaire-connexion">
+    <h1>🔧 Maintenance Manager</h1>
+    <p class="sous">Gestion et suivi de la maintenance préventive des machines</p>
+    <label for="identifiant">Identifiant</label>
+    <input type="text" id="identifiant" value="admin" autocomplete="username" required>
+    <label for="mot_de_passe">Mot de passe</label>
+    <input type="password" id="mot_de_passe" value="admin" autocomplete="current-password" required>
+    <button class="principal" type="submit" style="width:100%;justify-content:center">Se connecter</button>
+    <p class="mini" style="margin-top:14px">Compte par défaut : <b>admin / admin</b> — pensez à le modifier
+      dans <i>Utilisateurs</i>.</p>
+  </form>
+</div>
+
+<div id="application">
+  <header class="barre">
+    <div class="logo">🔧 Maintenance Manager <small>V1.0</small></div>
+    <div class="recherche">
+      <input type="text" id="champ-recherche" placeholder="Rechercher machine, N° maintenance, intervenant…">
+      <button id="bouton-recherche">🔍</button>
+    </div>
+    <div class="utilisateur">
+      <span id="info-utilisateur"></span>
+      <button class="petit" id="bouton-deconnexion">Déconnexion</button>
+    </div>
+  </header>
+
+  <div class="contenu">
+    <nav class="menu" id="menu">
+      <div class="groupe">Pilotage</div>
+      <a href="#/tableau-de-bord">📊 Tableau de bord</a>
+      <a href="#/aujourdhui">🔔 Maintenance du jour</a>
+      <a href="#/planning">📅 Calendrier</a>
+      <a href="#/alertes">⚠️ Alertes</a>
+      <div class="groupe">Parc & documents</div>
+      <a href="#/machines">🏭 Machines</a>
+      <a href="#/manuels">📚 Manuels</a>
+      <a href="#/taches">🧾 Tâches de maintenance</a>
+      <div class="groupe">Terrain</div>
+      <a href="#/interventions">🛠️ Interventions</a>
+      <a href="#/anomalies">⚠️ Anomalies</a>
+      <a href="#/historique">🗂️ Historique</a>
+      <div class="groupe">Analyse</div>
+      <a href="#/rapports">📈 Rapports & statistiques</a>
+      <div class="groupe">Administration</div>
+      <a href="#/utilisateurs">👥 Utilisateurs</a>
+      <a href="#/parametres">⚙️ Paramètres & sauvegarde</a>
+    </nav>
+    <main id="page"><div class="chargement">Chargement…</div></main>
+  </div>
+</div>
+
+<div id="zone-modale"></div>
+<div id="zone-notification"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

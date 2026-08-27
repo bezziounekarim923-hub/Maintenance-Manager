@@ -1,0 +1,13 @@
+# Maintenance Manager — dépendances V1
+fastapi>=0.110
+uvicorn[standard]>=0.27
+python-multipart>=0.0.9
+pdfplumber>=0.11
+reportlab>=4.0
+
+# Interface bureau native (facultatif, recommandé sous Windows)
+pywebview>=5.0 ; sys_platform == "win32"
+
+# Développement / tests
+pytest>=8.0
+httpx>=0.27

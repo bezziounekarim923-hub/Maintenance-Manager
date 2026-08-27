@@ -216,3 +216,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- Maintenance Manager ---
+data/
+*.db
+*.db-wal
+*.db-shm
+dist/
+build/
+docs/exemples/*.pdf
