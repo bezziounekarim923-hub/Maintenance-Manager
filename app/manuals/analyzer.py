@@ -117,7 +117,8 @@ def nb_pages_pdf(chemin: str | Path) -> int:
 
 RE_FICHE = re.compile(
     r"^\s*(?:fiche\s+(?:de\s+)?)?"
-    r"(?:maintenance|entretien|operation|op\.|intervention|manutenzione|wartung)\s*"
+    r"(?:maintenance|entretien|operation|op\.|intervention|tache|task|job|service|"
+    r"manutenzione|wartung|mantenimiento)\s*"
     r"(?:n[°ºo]?\s*|num(?:ero)?\s*\.?\s*|#\s*)?"
     r"(\d{1,5})\b[\s:.\-–—]*(.*)$",
     re.IGNORECASE,
@@ -125,21 +126,37 @@ RE_FICHE = re.compile(
 RE_FICHE_COURT = re.compile(r"^\s*n[°ºo]\s*(\d{1,5})\b[\s:.\-–—]*(.*)$", re.IGNORECASE)
 
 ETIQUETTES = {
-    "frequence": ("frequence", "periodicite", "intervalle", "frequency", "periodicity"),
-    "type_maintenance": ("type de maintenance", "type d'intervention", "type", "nature"),
+    # français + anglais + italien + allemand + espagnol (manuels multilingues fréquents)
+    "frequence": ("frequence", "periodicite", "intervalle", "frequency", "periodicity",
+                  "interval", "frequenza", "periodicita", "haufigkeit", "intervall",
+                  "frecuencia", "periodicidad"),
+    "type_maintenance": ("type de maintenance", "type d'intervention", "type", "nature",
+                         "maintenance type", "tipo di manutenzione", "tipo", "art der wartung",
+                         "tipo de mantenimiento"),
     "etat_machine_requis": ("etat de la machine", "etat machine", "condition machine",
-                            "conditions de la machine", "etat"),
+                            "conditions de la machine", "etat", "machine state",
+                            "machine condition", "stato macchina", "maschinenzustand",
+                            "estado de la maquina"),
     "materiel": ("equipement et materiel", "equipement", "materiel", "outillage",
-                 "outils", "materiels necessaires", "moyens"),
-    "epi": ("epi", "equipement de protection", "protection individuelle", "ppe"),
+                 "outils", "materiels necessaires", "moyens", "equipment", "tools",
+                 "equipment and materials", "attrezzatura", "utensili", "werkzeug",
+                 "ausrustung", "herramientas", "equipo"),
+    "epi": ("epi", "equipement de protection", "protection individuelle", "ppe",
+            "personal protective equipment", "dpi", "psa", "epp"),
     "personnel": ("personnel / duree", "personnel/duree", "personnel", "operateur",
-                  "intervenant", "main d'oeuvre"),
-    "duree": ("duree", "temps", "temps estime", "duree estimee", "duree prevue"),
+                  "intervenant", "main d'oeuvre", "staff", "personnel / time", "manpower",
+                  "personale", "personal"),
+    "duree": ("duree", "temps", "temps estime", "duree estimee", "duree prevue",
+              "duration", "time", "estimated time", "durata", "tempo", "dauer", "duracion"),
     "instructions": ("instructions", "procedure", "mode operatoire", "operations",
                      "description", "deroulement", "methode", "instruction / procedure",
-                     "instructions / procedure"),
+                     "instructions / procedure", "procedures", "work instructions",
+                     "istruzioni", "procedura", "anweisungen", "arbeitsschritte",
+                     "instrucciones", "procedimiento"),
     "securite": ("securite", "consigne de securite", "consignes de securite",
-                 "avertissement", "attention", "danger", "precautions"),
+                 "avertissement", "attention", "danger", "precautions", "safety",
+                 "safety instructions", "warning", "sicurezza", "avvertenza",
+                 "sicherheit", "warnung", "seguridad", "advertencia"),
 }
 
 TYPES_MAINTENANCE = [
@@ -389,9 +406,13 @@ def analyser_fiche(fiche: dict) -> TacheProposee | None:
 
 
 RE_FREQ_LIBRE = re.compile(
-    r"(tou(?:s|tes)\s+les\s+\d[\d\s]*\s*(?:jours?|semaines?|mois|ans?|heures?|h|metres?|m|cycles?|coupes?)"
+    r"((?:tou(?:s|tes)\s+les|every|each|alle|cada|ogni)\s+\d[\d\s]*\s*"
+    r"(?:jours?|days?|semaines?|weeks?|mois|months?|ans?|annees?|years?|heures?|hours?|h\b|"
+    r"metres?|meters?|m\b|cycles?|coupes?|cuts?)"
     r"|chaque\s+(?:jour|semaine|mois|annee|année)"
-    r"|quotidien\w*|hebdomadaire|mensuel\w*|trimestriel\w*|semestriel\w*|annuel\w*)",
+    r"|quotidien\w*|hebdomadaire|mensuel\w*|trimestriel\w*|semestriel\w*|annuel\w*"
+    r"|daily|weekly|monthly|quarterly|semi-annual|half-yearly|yearly|annually"
+    r"|taglich|wochentlich|monatlich|jahrlich|giornaliero|settimanale|mensile|annuale)",
     re.IGNORECASE,
 )
 
@@ -467,6 +488,7 @@ def analyser_manuel(chemin: str | Path) -> dict:
 
 
 def analyser_pages(pages: list[str]) -> dict:
+    diagnostic = _diagnostic(pages)
     fiches = decouper_fiches(pages)
     propositions = [p for p in (analyser_fiche(f) for f in fiches) if p]
     methode = "fiches"
@@ -476,11 +498,32 @@ def analyser_pages(pages: list[str]) -> dict:
             propositions = secours
             methode = "paragraphes"
     propositions = _dedoublonner(propositions)
+    diagnostic["nb_fiches_detectees"] = len(fiches)
     return {
         "nb_pages": len(pages),
         "methode": methode,
         "nb_taches": len(propositions),
         "taches": [p.to_dict() for p in propositions],
+        "diagnostic": diagnostic,
+    }
+
+
+def _diagnostic(pages: list[str]) -> dict:
+    """Informations d'aide au diagnostic lorsqu'aucune tâche n'est détectée."""
+    caracteres = sum(len(p or "") for p in pages)
+    pages_vides = sum(1 for p in pages if len((p or "").strip()) < 20)
+    scanne = len(pages) > 0 and caracteres < 200 * max(1, len(pages)) and pages_vides >= len(pages) / 2
+    if scanne:
+        message = ("Le PDF ne contient presque pas de texte : il s'agit probablement d'un manuel "
+                   "scanné (images). Une reconnaissance de caractères (OCR) est nécessaire, ou "
+                   "les tâches doivent être saisies manuellement.")
+    else:
+        message = ""
+    return {
+        "caracteres_extraits": caracteres,
+        "pages_sans_texte": pages_vides,
+        "pdf_scanne": bool(scanne),
+        "message": message,
     }
 
 

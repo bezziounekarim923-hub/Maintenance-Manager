@@ -19,7 +19,7 @@ function h(txt) {
 function notifier(message, type = "") {
   const el = document.createElement("div");
   el.className = "notification " + type;
-  el.textContent = message;
+  el.textContent = (window.I18N ? I18N.t(message) : message);
   $("#zone-notification").appendChild(el);
   setTimeout(() => el.remove(), 4200);
 }
@@ -111,6 +111,7 @@ function ouvrirModale(titre, contenuHtml, boutons = [], large = false) {
   });
   fond.addEventListener("click", e => { if (e.target === fond) fond.remove(); });
   $("#zone-modale").appendChild(fond);
+  if (window.I18N) I18N.traduire(fond);
   return fond;
 }
 function fermerModales() { $("#zone-modale").innerHTML = ""; }
@@ -168,6 +169,7 @@ async function demarrer() {
     `<b>${h(UTILISATEUR.nom)}</b> — ${h(roles[UTILISATEUR.role] || UTILISATEUR.role)}`;
   $("#ecran-connexion").style.display = "none";
   $("#application").style.display = "block";
+  appliquerLangue();
   await rafraichirCache();
   appliquerDroits();
   if (!location.hash) location.hash = "#/tableau-de-bord";
@@ -194,6 +196,31 @@ async function rafraichirCache() {
 const listeMachines = () => CACHE.machines.map(m => [m.id, m.nom]);
 const listeIntervenants = () => [["", "— non affecté —"]]
   .concat(CACHE.utilisateurs.filter(u => u.actif).map(u => [u.id, u.nom]));
+
+// --------------------------------------------------------------------------
+// Langue de l'interface
+// --------------------------------------------------------------------------
+function remplirSelecteursLangue() {
+  const options = Object.entries(I18N.LANGUES)
+    .map(([code, l]) => `<option value="${code}">${l.drapeau} ${l.nom}</option>`).join("");
+  ["#selecteur-langue", "#langue-connexion"].forEach(sel => {
+    const el = $(sel);
+    if (!el) return;
+    el.innerHTML = options;
+    el.value = I18N.langue();
+    el.onchange = () => changerLangue(el.value);
+  });
+}
+
+function changerLangue(code) {
+  I18N.definir(code);
+  location.reload();   // rechargement pour appliquer la langue à tout l'écran
+}
+
+function appliquerLangue() {
+  I18N.definir(I18N.langue());
+  I18N.traduire(document.body);
+}
 
 // --------------------------------------------------------------------------
 // Routeur
@@ -225,9 +252,11 @@ function router() {
     a.classList.toggle("actif", a.getAttribute("href") === "#" + chemin));
   const page = ROUTES[chemin] || pageTableauDeBord;
   $("#page").innerHTML = '<div class="chargement">Chargement…</div>';
-  Promise.resolve(page(params)).catch(err => {
-    $("#page").innerHTML = `<div class="carte"><b>Erreur :</b> ${h(err.message)}</div>`;
-  });
+  Promise.resolve(page(params))
+    .then(() => { if (window.I18N) I18N.traduire($("#page")); })
+    .catch(err => {
+      $("#page").innerHTML = `<div class="carte"><b>Erreur :</b> ${h(err.message)}</div>`;
+    });
 }
 
 // --------------------------------------------------------------------------
@@ -733,9 +762,29 @@ async function analyserManuel(manuelId) {
   PROPOSITIONS = resultat.taches;
   const manuel = (await api("/api/manuels")).find(m => m.id === manuelId);
   const machineOptions = [["", "— choisir —"]].concat(listeMachines());
+  const diag = resultat.diagnostic || {};
+  const aucune = resultat.nb_taches === 0;
+  const bloc_diag = aucune ? `<div class="encadre-securite">
+      <b>⚠️ Aucune opération de maintenance n'a été détectée dans ce manuel.</b>
+      <ul style="margin:8px 0 0 18px">
+        <li>Pages analysées : ${resultat.nb_pages} — texte extrait :
+            ${diag.caracteres_extraits || 0} caractères
+            ${diag.pages_sans_texte ? ` — pages sans texte : ${diag.pages_sans_texte}` : ""}</li>
+        ${diag.pdf_scanne ? `<li><b>${h(diag.message)}</b></li>` : `<li>Le texte a bien été lu,
+          mais aucune fiche numérotée (« Maintenance N° … ») ni périodicité
+          (« tous les 7 jours », « toutes les 500 heures »…) n'a été reconnue :
+          la mise en page de ce manuel est différente.</li>`}
+        <li>Vous pouvez <b>créer les tâches manuellement</b> (menu Tâches → « Ajouter une tâche »)
+          en conservant le manuel comme source, ou m'envoyer ce manuel pour adapter l'analyse.</li>
+      </ul></div>` : "";
   ouvrirModale(`Tâches détectées — ${resultat.nb_taches} proposition(s)`, `
-    <p class="mini">Analyse de ${resultat.nb_pages} page(s), méthode : ${h(resultat.methode)}.
+    ${bloc_diag}
+    <p class="mini">Analyse de ${resultat.nb_pages} page(s), méthode : ${h(resultat.methode)}
+      ${diag.nb_fiches_detectees != null ? ` — ${diag.nb_fiches_detectees} fiche(s) repérée(s)` : ""}.
       <b>L'IA est un assistant d'extraction : rien n'est publié sans votre validation.</b></p>
+    <p class="mini">Étapes suivantes : <b>1.</b> enregistrer les tâches →
+      <b>2.</b> les valider (elles ne sont planifiées qu'une fois validées) →
+      <b>3.</b> le planning et les checklists sont générés automatiquement.</p>
     <div class="ligne-champs">
       ${champ("Machine cible", "machine_id", manuel.machine_id || "", "select", machineOptions)}
     </div>
@@ -776,9 +825,19 @@ async function analyserManuel(manuelId) {
       if (!choisies.length) { notifier("Aucune tâche sélectionnée", "erreur"); return false; }
       const r = await api(`/api/manuels/${manuelId}/taches`,
         { json: { machine_id: machineId, taches: choisies } });
-      notifier(`${r.nb} tâche(s) enregistrée(s) en attente de validation`, "succes");
       fermerModales();
-      location.hash = `/taches?statut=proposee&machine_id=${machineId}`;
+      if (confirm(`${r.nb} tâche(s) enregistrée(s).\n\n`
+          + "Voulez-vous les VALIDER et GÉNÉRER LE PLANNING immédiatement ?\n"
+          + "(OK = validation et planification automatiques — "
+          + "Annuler = les vérifier une par une dans le menu Tâches)")) {
+        const v = await api("/api/taches/valider", { json: { ids: r.ids, planifier: true } });
+        notifier(`${v.validees} tâche(s) validée(s) — ${v.planifiees} intervention(s) planifiée(s)`,
+          "succes");
+        location.hash = "/planning";
+      } else {
+        notifier(`${r.nb} tâche(s) en attente de validation`, "succes");
+        location.hash = `/taches?statut=proposee&machine_id=${machineId}`;
+      }
       router();
     } },
   ], true);
@@ -794,9 +853,17 @@ async function pageTaches(params) {
   if (machineId) url += `&machine_id=${machineId}`;
   if (statut) url += `&statut=${statut}`;
   const taches = await api(url);
+  const enAttente = taches.filter(t => t.statut === "proposee");
   $("#page").innerHTML = `
     <h2 class="titre-page">Tâches de maintenance</h2>
     <p class="description">Validation des tâches extraites des manuels et gestion des fiches de maintenance</p>
+    ${enAttente.length ? `<div class="encadre-securite">
+      <b>⏳ ${enAttente.length} tâche(s) en attente de validation.</b>
+      Tant qu'une tâche n'est pas validée, elle n'apparaît pas dans le planning.
+      <div class="barre-actions" style="margin:10px 0 0">
+        <button class="principal succes" onclick="validerTout([${enAttente.map(t => t.id).join(",")}])">
+          ✅ Valider et planifier ces ${enAttente.length} tâche(s)</button>
+      </div></div>` : ""}
     <div class="filtres">
       <div><label>Machine</label><select id="filtre-machine">
         <option value="">Toutes</option>${listeMachines().map(([id, nom]) =>
@@ -844,6 +911,14 @@ function filtrerTaches() {
 function selectionTaches() {
   return $$(".case-t").filter(c => c.checked).map(c => parseInt(c.value));
 }
+async function validerTout(ids) {
+  if (!ids.length) return;
+  const r = await api("/api/taches/valider", { json: { ids, planifier: true } });
+  notifier(`${r.validees} tâche(s) validée(s) — ${r.planifiees} intervention(s) planifiée(s)`,
+    "succes");
+  router();
+}
+
 async function validerSelection() {
   const ids = selectionTaches();
   if (!ids.length) { notifier("Sélectionnez au moins une tâche", "erreur"); return; }
@@ -1388,6 +1463,9 @@ async function pageRecherche(params) {
 // Démarrage : session déjà ouverte ?
 // --------------------------------------------------------------------------
 (async function init() {
+  remplirSelecteursLangue();
+  I18N.definir(I18N.langue());
+  I18N.traduire(document.body);
   try {
     UTILISATEUR = await api("/api/moi");
     demarrer();

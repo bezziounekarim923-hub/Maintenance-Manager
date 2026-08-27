@@ -64,14 +64,31 @@ MOTS_CALENDAIRE = {
     "semestriel": (6, "mois"), "semestrielle": (6, "mois"),
     "annuel": (12, "mois"), "annuelle": (12, "mois"), "chaque annee": (12, "mois"),
     "biennal": (24, "mois"),
+    # anglais / italien / allemand / espagnol
+    "daily": (1, "jours"), "every day": (1, "jours"), "giornaliero": (1, "jours"),
+    "taglich": (1, "jours"), "diario": (1, "jours"),
+    "weekly": (7, "jours"), "every week": (7, "jours"), "settimanale": (7, "jours"),
+    "wochentlich": (7, "jours"), "semanal": (7, "jours"),
+    "biweekly": (14, "jours"),
+    "monthly": (1, "mois"), "mensile": (1, "mois"), "monatlich": (1, "mois"),
+    "mensual": (1, "mois"),
+    "quarterly": (3, "mois"), "trimestrale": (3, "mois"), "vierteljahrlich": (3, "mois"),
+    "trimestral": (3, "mois"),
+    "half-yearly": (6, "mois"), "semi-annual": (6, "mois"), "semestrale": (6, "mois"),
+    "halbjahrlich": (6, "mois"), "semestral": (6, "mois"),
+    "yearly": (12, "mois"), "annual": (12, "mois"), "annually": (12, "mois"),
+    "annuale": (12, "mois"), "jahrlich": (12, "mois"), "anual": (12, "mois"),
 }
 
 UNITES_COMPTEUR = {
     "h": "heures", "heure": "heures", "heures": "heures", "hr": "heures",
     "heures de fonctionnement": "heures", "heures de service": "heures",
+    "hour": "heures", "hours": "heures", "operating hours": "heures",
+    "ore": "heures", "stunden": "heures", "horas": "heures",
     "m": "metres", "metre": "metres", "metres": "metres", "ml": "metres",
     "km": "metres",
-    "cycle": "cycles", "cycles": "cycles",
+    "cycle": "cycles", "cycles": "cycles", "zyklen": "cycles", "cicli": "cycles",
+    "meter": "metres", "meters": "metres", "metri": "metres", "metros": "metres",
     "coupe": "coupes", "coupes": "coupes",
     "piece": "cycles", "pieces": "cycles",
 }
@@ -86,6 +103,9 @@ def analyser_frequence(texte: str) -> Frequence:
 
     # Maintenance conditionnelle
     conditions = {
+        "after anomaly": "après anomalie", "after failure": "après panne",
+        "as required": "selon état", "if necessary": "selon état", "when required": "selon état",
+        "condition based": "selon état", "on condition": "selon état",
         "apres anomalie": "après anomalie",
         "apres panne": "après panne",
         "en cas de panne": "après panne",
@@ -105,8 +125,9 @@ def analyser_frequence(texte: str) -> Frequence:
     m = re.search(
         r"(?:tou(?:s|tes)\s+les|chaque|apres|toutes\s+les)?\s*"
         r"(\d[\d\s\u00a0.,]*)\s*"
-        r"(heures de fonctionnement|heures de service|heures|heure|h\b|km\b|metres|metre|m\b|ml\b|"
-        r"cycles|cycle|coupes|coupe|pieces|piece)",
+        r"(heures de fonctionnement|heures de service|operating hours|heures|heure|hours|hour|"
+        r"ore|stunden|horas|h\b|km\b|metres|metre|meters|meter|metri|metros|m\b|ml\b|"
+        r"cycles|cycle|cicli|zyklen|coupes|coupe|cuts|pieces|piece|parts)",
         t,
     )
     if m:
@@ -119,16 +140,18 @@ def analyser_frequence(texte: str) -> Frequence:
                 return Frequence(TYPE_COMPTEUR, valeur, unite, texte=brut)
 
     # Calendaire numérique : "tous les 7 jours", "tous les 3 mois", "toutes les 2 semaines"
-    m = re.search(r"(\d[\d\s\u00a0.,]*)\s*(jours?|semaines?|mois|ans?|annees?)", t)
+    m = re.search(r"(\d[\d\s\u00a0.,]*)\s*"
+                  r"(jours?|days?|giorni|tage|dias?|semaines?|weeks?|settimane|wochen|semanas?|"
+                  r"mois|months?|mesi|monate|meses|ans?|annees?|years?|anni|jahre|anos?)", t)
     if m:
         valeur = _nombre(m.group(1))
         unite_txt = m.group(2)
         if valeur:
-            if unite_txt.startswith("jour"):
+            if unite_txt.startswith(("jour", "day", "giorn", "tag", "dia")):
                 return Frequence(TYPE_CALENDAIRE, valeur, "jours", texte=brut)
-            if unite_txt.startswith("semaine"):
+            if unite_txt.startswith(("semaine", "week", "settiman", "wochen", "semana")):
                 return Frequence(TYPE_CALENDAIRE, valeur * 7, "jours", texte=brut)
-            if unite_txt == "mois":
+            if unite_txt in ("mois", "month", "months", "mesi", "monate", "meses"):
                 return Frequence(TYPE_CALENDAIRE, valeur, "mois", texte=brut)
             return Frequence(TYPE_CALENDAIRE, valeur * 12, "mois", texte=brut)
 

@@ -14,6 +14,22 @@ Au lancement, l'application demande un identifiant et un mot de passe.
 
 ---
 
+## 1 bis. Choisir la langue de l'interface
+
+En haut à droite de l'écran (et sur l'écran de connexion) se trouve un **sélecteur de langue** :
+
+| Choix | Effet |
+|---|---|
+| 🇫🇷 Français | Toute l'interface en français (langue par défaut) |
+| 🇬🇧 English | Toute l'interface en anglais |
+| 🇩🇿 العربية | Toute l'interface en arabe, avec affichage **de droite à gauche** |
+
+Le choix est mémorisé sur le poste : à la prochaine ouverture, le logiciel s'affiche
+directement dans la langue choisie. Les documents PDF générés (checklists, rapports) restent
+pour l'instant en français.
+
+---
+
 ## 2. Créer une machine
 
 *Menu* **🏭 Machines → ➕ Nouvelle machine**
@@ -49,7 +65,25 @@ avec **📖 Ouvrir**.
 
 3. Vous pouvez **décocher**, **renommer**, puis **enregistrer les tâches sélectionnées**.
    Un clic sur *Page X* ouvre le PDF **directement à la page source**.
-4. Les tâches sont enregistrées au statut **« à valider »** — rien n'est planifié à ce stade.
+4. Le logiciel demande alors : **« Voulez-vous les VALIDER et GÉNÉRER LE PLANNING
+   immédiatement ? »**
+   - **OK** → les tâches sont validées et le planning est créé tout de suite ;
+   - **Annuler** → les tâches restent au statut *« à valider »* et **rien n'est planifié**
+     tant que vous ne les avez pas approuvées dans le menu **🧾 Tâches**.
+
+> ⚠️ **Important** : une tâche non validée n'apparaît jamais dans le planning. Le menu
+> *Tâches* affiche un bandeau « ⏳ X tâche(s) en attente de validation » avec un bouton
+> **✅ Valider et planifier**.
+
+### Si aucune tâche n'est détectée
+
+Le logiciel affiche un diagnostic : nombre de pages, quantité de texte lu et cause probable.
+
+| Cause | Solution |
+|---|---|
+| **Manuel scanné** (images, 0 caractère lu) | Le PDF ne contient pas de texte : faites-le passer par un outil de reconnaissance de caractères (OCR), ou saisissez les tâches manuellement |
+| Mise en page inhabituelle (pas de fiches numérotées ni de périodicité reconnue) | Créez les tâches manuellement (**🧾 Tâches → ➕ Ajouter une tâche**) en gardant le manuel comme source, ou transmettez le manuel pour que l'analyse soit adaptée |
+| Manuel en anglais / italien / allemand / espagnol | Pris en charge : les étiquettes (*frequency, interval, tools, safety…*) et les périodicités (*weekly, every 500 operating hours…*) sont reconnues |
 
 *Menu* **🧾 Tâches** : cochez les tâches puis **✅ Valider la sélection** — le planning est généré
 automatiquement. Vous pouvez aussi **✏️ modifier** une fiche, **🔗 fusionner** plusieurs tâches,

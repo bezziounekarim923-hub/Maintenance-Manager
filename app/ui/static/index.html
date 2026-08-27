@@ -4,13 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Maintenance Manager — Gestion de maintenance préventive</title>
-  <link rel="stylesheet" href="style.css?v=1.0.1">
+  <link rel="stylesheet" href="style.css?v=1.0.2">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>🔧</text></svg>">
 </head>
 <body>
 
 <div id="ecran-connexion">
   <form class="carte-connexion" id="formulaire-connexion">
+    <div style="display:flex;justify-content:flex-end">
+      <select id="langue-connexion" style="width:auto;margin:0 0 10px;padding:4px 8px"></select>
+    </div>
     <h1>🔧 Maintenance Manager</h1>
     <p class="sous">Gestion et suivi de la maintenance préventive des machines</p>
     <label for="identifiant">Identifiant</label>
@@ -31,6 +34,8 @@
       <button id="bouton-recherche">🔍</button>
     </div>
     <div class="utilisateur">
+      <select id="selecteur-langue" title="Langue"
+        style="width:auto;margin:0;padding:5px 8px;border-radius:5px;border:none"></select>
       <span id="info-utilisateur"></span>
       <button class="petit" id="bouton-deconnexion">Déconnexion</button>
     </div>
@@ -64,6 +69,7 @@
 <div id="zone-modale"></div>
 <div id="zone-notification"></div>
 
-<script src="app.js?v=1.0.1"></script>
+<script src="i18n.js?v=1.0.2"></script>
+<script src="app.js?v=1.0.2"></script>
 </body>
 </html>

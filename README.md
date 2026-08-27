@@ -34,7 +34,7 @@ CHARGEMENT DU MANUEL → ANALYSE → TÂCHES DÉTECTÉES → VALIDATION → PLAN
 |---|---|
 | 🏭 Machines | Fiche complète (référence, marque, modèle, n° série, site, atelier, ligne, mise en service), 5 états (🟢 en service, 🟡 maintenance, 🟠 arrêt planifié, 🔴 en panne, ⚫ hors service), photo, compteurs configurables |
 | 📚 Manuels | Bibliothèque PDF, conservation du fichier original, métadonnées (fabricant, version, n° document, langue), gestion des **versions** (V1/V2 avec activation) |
-| 🔍 Analyse | Extraction du texte page par page, détection des fiches de maintenance, extraction des champs (fréquence, type, état machine, matériel, EPI, personnel/durée, procédure, sécurité), détection des mesures et seuils |
+| 🔍 Analyse | Extraction du texte page par page, détection des fiches de maintenance, extraction des champs (fréquence, type, état machine, matériel, EPI, personnel/durée, procédure, sécurité), détection des mesures et seuils. Étiquettes et périodicités reconnues en **FR / EN / IT / DE / ES**, avec diagnostic explicite si le PDF est scanné |
 | 🧾 Tâches | Écran de validation « tâches détectées » (accepter / modifier / supprimer / fusionner / ajouter manuellement), **traçabilité de la source** (manuel, page, n° de fiche) et bouton « 📖 Voir dans le manuel » |
 | ⏱️ Fréquences | Calendaires (quotidien → annuel, tous les X jours/mois), **compteurs** (heures, mètres, cycles, coupes), conditionnelles (après anomalie / panne / selon état / mesure), ponctuelles |
 | 🔢 Compteurs | Relevés horodatés, calcul automatique de la prochaine échéance (ex. 1 500 h, dernière à 7 500 h, compteur 8 450 h → prochaine à 9 000 h) et estimation de la date d'atteinte |
@@ -48,6 +48,7 @@ CHARGEMENT DU MANUEL → ANALYSE → TÂCHES DÉTECTÉES → VALIDATION → PLAN
 | 🗂️ Historique | Conservé intégralement : la création d'une nouvelle échéance n'écrase jamais le passé |
 | 📈 Rapports | Maintenance, anomalies, machine, intervenant + statistiques (taux de réalisation, taux de retard, temps total/moyen, interventions par machine et par technicien) |
 | 🔎 Recherche | Recherche globale : machine, n° de maintenance, description, intervenant, date, anomalie, manuel, référence |
+| 🌍 Langues | Interface en **français, anglais et arabe** (droite à gauche), au choix de l'utilisateur, mémorisée sur le poste |
 | 👥 Utilisateurs | Administrateur / Responsable maintenance / Intervenant, avec droits différenciés |
 | 🔴 Urgences | Création d'une intervention urgente ou **corrective** (panne → diagnostic → intervention → validation → historique) |
 | 💾 Sauvegarde | Manuelle et automatique (quotidienne/hebdomadaire) : base, manuels, photos, documents dans une archive ZIP, restauration en un clic |

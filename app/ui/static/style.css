@@ -208,3 +208,19 @@ textarea { min-height: 80px; resize: vertical; }
 @media print {
   header.barre, nav.menu, .barre-actions { display: none; }
 }
+
+/* ---------- Prise en charge des langues de droite à gauche (arabe) ---------- */
+[dir="rtl"] nav.menu { border-right: none; border-left: 1px solid var(--bord); }
+[dir="rtl"] nav.menu a { border-left: none; border-right: 3px solid transparent; }
+[dir="rtl"] nav.menu a.actif { border-right-color: var(--bleu); }
+[dir="rtl"] th, [dir="rtl"] td { text-align: right; }
+[dir="rtl"] .indicateur { border-left: 1px solid var(--bord); border-right: 5px solid var(--bleu); }
+[dir="rtl"] .indicateur.rouge { border-right-color: var(--rouge); }
+[dir="rtl"] .indicateur.orange { border-right-color: var(--orange); }
+[dir="rtl"] .indicateur.jaune { border-right-color: var(--jaune); }
+[dir="rtl"] .indicateur.vert { border-right-color: var(--vert); }
+[dir="rtl"] .indicateur.bleu { border-right-color: var(--bleu-info); }
+[dir="rtl"] .encadre-securite { border-left: 1px solid #f0c674; border-right: 5px solid var(--orange); }
+[dir="rtl"] header.barre .recherche { margin-left: 0; margin-right: auto; }
+[dir="rtl"] .jour-cal .occ { border-left: none; border-right: 3px solid var(--bleu); }
+[dir="rtl"] .modale .pied { justify-content: flex-start; }
