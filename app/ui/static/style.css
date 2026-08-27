@@ -249,8 +249,8 @@ textarea { min-height: 80px; resize: vertical; }
 
 /* --- Bureau des méthodes --- */
 .etiquette.crit-critique { background: #fde8e8; color: #a4232a; }
-.etiquette.crit-importante { background: #fdf0e3; color: #a15c12; }
-.etiquette.crit-normale { background: #fdf9e3; color: #8a7514; }
+.etiquette.crit-haute { background: #fdf0e3; color: #a15c12; }
+.etiquette.crit-moyenne { background: #fdf9e3; color: #8a7514; }
 .etiquette.crit-faible { background: #e9f7ec; color: #1f7a3d; }
 
 td.charge-surcharge, th.charge-surcharge { background: #fde8e8; color: #a4232a; font-weight: 600; }
@@ -267,3 +267,36 @@ table.plan-annuel td:first-child, table.plan-annuel th:first-child { text-align:
 .intensite-3 { background: #4fae63; color: #fff; }
 
 .ligne-competence select { max-width: 140px; }
+
+/* ==========================================================================
+   Espace technicien (§23, §51) — interface volontairement simple et lisible
+   ========================================================================== */
+.carte-ot { display: flex; align-items: center; gap: 16px; padding: 14px 16px;
+  border: 1px solid var(--bordure); border-radius: 8px; background: #fff;
+  margin-bottom: 10px; }
+.carte .carte-ot { border: none; padding: 10px 0; margin: 0; }
+.carte-ot .corps { flex: 1; min-width: 0; }
+.carte-ot .titre-ot { font-size: 15.5px; margin-bottom: 4px; }
+.carte-ot .actions-ot { display: flex; gap: 6px; align-items: center; }
+.carte-ot button.principal { font-size: 15px; padding: 12px 22px; font-weight: 600; }
+.barre-avancement { height: 7px; background: #eceff3; border-radius: 4px;
+  overflow: hidden; margin: 7px 0 3px; max-width: 420px; }
+.barre-avancement > div { height: 100%; background: var(--vert); transition: width .3s; }
+.encadre-securite { border-left: 5px solid var(--orange); background: #fffaf2; }
+.encadre-securite h3 { color: #a15c12; }
+
+/* Cloche et liste de notifications (§34) */
+.cloche { position: relative; font-size: 15px; }
+.cloche .badge { position: absolute; top: -6px; right: -6px; background: var(--rouge);
+  color: #fff; border-radius: 10px; font-size: 10.5px; font-weight: 700;
+  padding: 1px 5px; min-width: 16px; }
+.liste-notifications { max-height: 60vh; overflow: auto; }
+.notification-ligne { display: flex; gap: 10px; padding: 10px 12px; cursor: pointer;
+  border-bottom: 1px solid var(--bordure); border-left: 4px solid transparent; }
+.notification-ligne:hover { background: #f5f8fc; }
+.notification-ligne.non-lue { background: #f2f7ff; }
+.notification-ligne.non-lue b { color: var(--bleu); }
+.notification-ligne.grav-attention { border-left-color: var(--orange); }
+.notification-ligne.grav-critique { border-left-color: var(--rouge); }
+.notification-ligne .icone { font-size: 18px; }
+.notification-ligne .corps { flex: 1; min-width: 0; }

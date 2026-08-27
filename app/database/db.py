@@ -55,8 +55,18 @@ def _migrer() -> None:
                      ("reporte_par", "INTEGER"), ("date_report", "TEXT"),
                      ("arret_id", "INTEGER"), ("ordre_travail_id", "INTEGER")],
         "pieces_jointes": [("categorie", "TEXT NOT NULL DEFAULT 'autre'")],
+        "utilisateurs": [("matricule", "TEXT"), ("service", "TEXT"), ("atelier", "TEXT"),
+                         ("habilitations", "TEXT"),
+                         ("disponibilite", "TEXT NOT NULL DEFAULT 'disponible'")],
+        "interventions": [("motif_non_realisation", "TEXT"),
+                          ("commentaire_non_realisation", "TEXT")],
+        "checklist_resultats": [("motif_non_realisation", "TEXT"), ("date_validation", "TEXT"),
+                                ("validee_par", "INTEGER")],
     }
-    for table, colonnes in ajouts.items():
+    ajouts["planning"] = ajouts["planning"] + [("motif_non_realisation", "TEXT"),
+                                               ("commentaire_non_realisation", "TEXT")]
+    ajouts["machines"] = ajouts["machines"] + [("actif", "INTEGER NOT NULL DEFAULT 1")]
+    for table, colonnes in list(ajouts.items()):
         existantes = {r["name"] for r in query(f"PRAGMA table_info({table})")}
         if not existantes:
             continue
@@ -69,6 +79,11 @@ def _migrer() -> None:
                 (code_gamme(t["id"], t.get("numero_fiche")), t["id"]))
     # Date initiale des occurrences déjà planifiées (traçabilité des reports)
     execute("UPDATE planning SET date_initiale = date_prevue WHERE date_initiale IS NULL")
+    # Harmonisation du vocabulaire de criticité et de gravité (§5, §27)
+    execute("UPDATE machines SET criticite = 'haute' WHERE criticite = 'importante'")
+    execute("UPDATE machines SET criticite = 'moyenne' WHERE criticite = 'normale'")
+    execute("UPDATE anomalies SET gravite = 'haute' WHERE gravite = 'majeure'")
+    execute("UPDATE anomalies SET gravite = 'faible' WHERE gravite = 'mineure'")
 
 
 def code_gamme(tache_id: int, numero_fiche: str | None = None) -> str:

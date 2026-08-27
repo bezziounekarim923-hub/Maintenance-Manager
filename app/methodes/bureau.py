@@ -18,7 +18,7 @@ from app.database import db
 COMPETENCES = ("mecanique", "electrique", "hydraulique", "pneumatique",
                "automatisme", "instrumentation", "autre")
 
-CRITICITES = {"critique": 4, "importante": 3, "normale": 2, "faible": 1}
+CRITICITES = {"critique": 4, "haute": 3, "moyenne": 2, "faible": 1}
 PRIORITES = {"critique": 4, "haute": 3, "normale": 2, "basse": 1}
 
 # Charge journalière de référence d'un intervenant (minutes)
@@ -248,7 +248,29 @@ def creer_ordre_travail(donnees: dict, utilisateur_id: int | None = None) -> dic
             (ot_id, arret_id, date_prevue, heure_debut, donnees.get("responsable_id"), o["id"]))
     db.journaliser("ordre_travail", ot_id, "creation",
                    f"{numero} — {len(occurrences)} gamme(s)", utilisateur_id)
-    return get_ordre_travail(ot_id)
+
+    ot = get_ordre_travail(ot_id)
+    _notifier_techniciens(ot, "ot_attribue", "Nouvel ordre de travail", utilisateur_id)
+    return ot
+
+
+def _notifier_techniciens(ot: dict, type_: str, titre: str,
+                          utilisateur_id: int | None = None) -> None:
+    """Prévient les techniciens concernés : l'OT apparaît dans leur espace (§22, §34)."""
+    from app.notifications import service as notifications
+
+    destinataires = {l["intervenant_id"] for l in db.query(
+        "SELECT DISTINCT intervenant_id FROM planning WHERE ordre_travail_id = ?"
+        " AND intervenant_id IS NOT NULL", (ot["id"],))}
+    if ot.get("responsable_id"):
+        destinataires.add(ot["responsable_id"])
+    for destinataire in destinataires:
+        notifications.notifier(
+            type_, f"{titre} {ot['numero']}",
+            f"{ot['machine_nom']} — {ot['date_prevue']} {ot.get('heure_debut') or ''}"
+            f" ({ot.get('duree_totale_texte') or ''}, {len(ot.get('lignes', []))} gamme(s))",
+            destinataire_id=destinataire, lien="/mes-interventions",
+            objet_type="ordre_travail", objet_id=ot["id"], emetteur_id=utilisateur_id)
 
 
 def get_ordre_travail(ot_id: int) -> dict | None:
@@ -311,6 +333,10 @@ def modifier_ordre_travail(ot_id: int, donnees: dict, utilisateur_id: int | None
     if donnees.get("date_prevue"):
         db.execute("UPDATE planning SET date_prevue = ? WHERE ordre_travail_id = ?",
                    (donnees["date_prevue"], ot_id))
+    if champs:
+        ot = get_ordre_travail(ot_id)
+        if ot:
+            _notifier_techniciens(ot, "ot_modifie", "Ordre de travail modifié", utilisateur_id)
 
 
 def supprimer_ordre_travail(ot_id: int, utilisateur_id: int | None = None) -> None:
@@ -470,6 +496,23 @@ def reporter(planning_id: int, nouvelle_date: str, motif: str,
          datetime.now().isoformat(timespec="seconds"), commentaire, planning_id))
     db.journaliser("planning", planning_id, "report",
                    f"{occ['date_prevue']} -> {nouvelle_date} ({motif.strip()})", utilisateur_id)
+    from app.notifications import service as notifications
+    detail = db.query_one(
+        "SELECT t.code_gamme, t.nom AS tache_nom, m.nom AS machine_nom, p.intervenant_id"
+        " FROM planning p JOIN taches t ON t.id = p.tache_id"
+        " JOIN machines m ON m.id = p.machine_id WHERE p.id = ?", (planning_id,)) or {}
+    notifications.notifier_methodes(
+        "report", f"Intervention reportée au {nouvelle_date}",
+        f"{detail.get('code_gamme') or ''} {detail.get('tache_nom') or ''}"
+        f" — {detail.get('machine_nom') or ''} : {motif.strip()}",
+        lien="/planning", objet_type="planning", objet_id=planning_id,
+        emetteur_id=utilisateur_id)
+    if detail.get("intervenant_id"):
+        notifications.notifier(
+            "report", f"Votre intervention est reportée au {nouvelle_date}",
+            f"{detail.get('tache_nom') or ''} — {motif.strip()}",
+            destinataire_id=detail["intervenant_id"], lien="/mon-planning",
+            objet_type="planning", objet_id=planning_id, emetteur_id=utilisateur_id)
     return db.query_one("SELECT * FROM planning WHERE id = ?", (planning_id,)) or {}
 
 

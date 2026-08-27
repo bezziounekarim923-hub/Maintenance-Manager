@@ -172,25 +172,51 @@ async function demarrer() {
   appliquerLangue();
   await rafraichirCache();
   appliquerDroits();
-  if (!location.hash) location.hash = "#/tableau-de-bord";
+  const accueil = UTILISATEUR.role === "intervenant" ? "#/mon-espace" : "#/tableau-de-bord";
+  if (!location.hash || location.hash === "#/") location.hash = accueil;
+  const cloche = $("#bouton-notifications");
+  if (cloche) cloche.onclick = ouvrirNotifications;
+  rafraichirNotifications();
+  if (TIMER_NOTIFICATIONS) clearInterval(TIMER_NOTIFICATIONS);
+  TIMER_NOTIFICATIONS = setInterval(rafraichirNotifications, 30000);
   router();
 }
 
 function appliquerDroits() {
+  const technicien = UTILISATEUR.role === "intervenant";
+  // §23/§51 : le technicien dispose d'une interface volontairement simple
+  const menuTechnicien = ["#/mon-espace", "#/mes-interventions", "#/mon-planning",
+    "#/mes-anomalies", "#/mon-historique"];
   const cacher = [];
-  if (UTILISATEUR.role === "intervenant")
-    cacher.push("#/machines", "#/manuels", "#/taches", "#/rapports", "#/utilisateurs",
-      "#/parametres", "#/arrets", "#/charge", "#/plan-annuel", "#/kpi");
+  if (technicien)
+    cacher.push("#/tableau-de-bord", "#/aujourdhui", "#/planning", "#/alertes", "#/machines",
+      "#/manuels", "#/taches", "#/rapports", "#/utilisateurs", "#/parametres", "#/arrets",
+      "#/ordres-travail", "#/charge", "#/plan-annuel", "#/kpi", "#/interventions",
+      "#/anomalies", "#/historique", "#/audit");
+  else cacher.push(...menuTechnicien);
   if (UTILISATEUR.role === "responsable") cacher.push("#/utilisateurs");
   $$("nav.menu a").forEach(a => {
     a.style.display = cacher.includes(a.getAttribute("href")) ? "none" : "flex";
   });
+  $$("nav.menu .groupe").forEach(g => {
+    g.style.display = (g.classList.contains("menu-technicien") === technicien) ? "block" : "none";
+  });
+  // Les groupes du bureau des méthodes n'ont pas la classe : on les masque pour le technicien
+  if (technicien) {
+    $$("nav.menu .groupe").forEach(g => {
+      if (!g.classList.contains("menu-technicien")) g.style.display = "none";
+    });
+  }
 }
 
 async function rafraichirCache() {
   try {
     CACHE.machines = await api("/api/machines");
-    CACHE.utilisateurs = await api("/api/utilisateurs");
+  } catch (e) { }
+  try {
+    // Le technicien n'a pas accès à la liste du personnel (§45)
+    if (UTILISATEUR && UTILISATEUR.role !== "intervenant")
+      CACHE.utilisateurs = await api("/api/utilisateurs");
   } catch (e) { }
 }
 const listeMachines = () => CACHE.machines.map(m => [m.id, m.nom]);
@@ -245,6 +271,12 @@ const ROUTES = {
   "/charge": pageCharge,
   "/plan-annuel": pagePlanAnnuel,
   "/kpi": pageKPI,
+  "/mon-espace": pageMonEspace,
+  "/mes-interventions": pageMesInterventions,
+  "/mon-planning": pageMonPlanning,
+  "/mes-anomalies": pageMesAnomalies,
+  "/mon-historique": pageMonHistorique,
+  "/audit": pageAudit,
 };
 
 window.addEventListener("hashchange", router);
@@ -255,7 +287,8 @@ function router() {
   const params = new URLSearchParams(requete || "");
   $$("nav.menu a").forEach(a =>
     a.classList.toggle("actif", a.getAttribute("href") === "#" + chemin));
-  const page = ROUTES[chemin] || pageTableauDeBord;
+  const defaut = UTILISATEUR.role === "intervenant" ? pageMonEspace : pageTableauDeBord;
+  const page = ROUTES[chemin] || defaut;
   $("#page").innerHTML = '<div class="chargement">Chargement…</div>';
   Promise.resolve(page(params))
     .then(() => { if (window.I18N) I18N.traduire($("#page")); })
@@ -545,7 +578,8 @@ async function modaleUrgence() {
       ${champ("Type", "categorie", "urgente", "select", [["urgente", "Urgente"], ["corrective", "Corrective (panne)"]])}
       ${champ("Titre / panne", "titre", "", "text")}
       ${champ("Priorité", "priorite", "critique", "select",
-        [["critique", "Critique"], ["haute", "Haute"], ["normale", "Normale"]])}
+        [["critique", "Critique"], ["haute", "Haute"], ["moyenne", "Moyenne"],
+         ["faible", "Faible"]])}
       ${champ("Intervenant", "intervenant_id", "", "select", listeIntervenants())}
       ${champ("Date d'intervention", "date_prevue", aujourdhui(), "date")}
       ${champ("Description / diagnostic (une étape par ligne)", "description", "", "textarea")}
@@ -628,7 +662,10 @@ async function modaleMachine(id) {
   ouvrirModale(id ? "Modifier la machine" : "Nouvelle machine", `
     <div class="ligne-champs">
       ${champ("Nom de la machine *", "nom", m.nom || "")}
+      ${champ("Code machine", "code", m.code || "")}
+      ${champ("Désignation", "designation", m.designation || "")}
       ${champ("Référence", "reference", m.reference || "")}
+      ${champ("Fabricant", "fabricant", m.fabricant || "")}
       ${champ("Marque", "marque", m.marque || "")}
       ${champ("Modèle", "modele", m.modele || "")}
       ${champ("Numéro de série", "numero_serie", m.numero_serie || "")}
@@ -636,6 +673,9 @@ async function modaleMachine(id) {
       ${champ("Site", "site", m.site || "")}
       ${champ("Atelier", "atelier", m.atelier || "")}
       ${champ("Ligne de production", "ligne_production", m.ligne_production || "")}
+      ${champ("Localisation précise", "localisation", m.localisation || "")}
+      ${champ("Criticité", "criticite", m.criticite || "moyenne", "select",
+        Object.entries(CRITICITES).map(([k, v]) => [k, v[0] + " " + v[1]]))}
       ${champ("Date de mise en service", "date_mise_en_service", m.date_mise_en_service || "", "date")}
       ${champ("État", "etat", m.etat || "en_service", "select", Object.entries(ETATS_MACHINE)
         .map(([k, v]) => [k, v[0] + " " + v[1]]))}
@@ -1204,8 +1244,8 @@ async function enregistrerIntervention(id, fond, cloturer) {
 // --------------------------------------------------------------------------
 async function pageAnomalies() {
   const anomalies = await api("/api/anomalies");
-  const gravites = { critique: ["🔴 Critique", "et-rouge"], majeure: ["🟠 Majeure", "et-orange"],
-    mineure: ["🟡 Mineure", "et-jaune"] };
+  const gravites = { critique: ["🔴 Critique", "et-rouge"], haute: ["🟠 Haute", "et-orange"],
+    moyenne: ["🟡 Moyenne", "et-jaune"], faible: ["🟢 Faible", "et-vert"] };
   const etats = { ouverte: ["Ouverte", "et-rouge"], en_cours: ["En cours", "et-jaune"],
     resolue: ["Résolue", "et-vert"] };
   $("#page").innerHTML = `
@@ -1236,8 +1276,9 @@ async function modaleAnomalie(machineId, tacheId, interventionId, anomalieId) {
     <div class="ligne-champs">
       ${champ("Machine", "machine_id", a.machine_id || machineId || "", "select", listeMachines())}
       ${champ("Composant", "composant", a.composant || "")}
-      ${champ("Gravité", "gravite", a.gravite || "mineure", "select",
-        [["critique", "🔴 Critique"], ["majeure", "🟠 Majeure"], ["mineure", "🟡 Mineure"]])}
+      ${champ("Gravité", "gravite", a.gravite || "moyenne", "select",
+        [["critique", "🔴 Critique"], ["haute", "🟠 Haute"], ["moyenne", "🟡 Moyenne"],
+         ["faible", "🟢 Faible"]])}
       ${champ("État", "etat", a.etat || "ouverte", "select",
         [["ouverte", "Ouverte"], ["en_cours", "En cours"], ["resolue", "Résolue"]])}
       ${champ("Responsable", "responsable_id", a.responsable_id || "", "select", listeIntervenants())}
@@ -1348,7 +1389,8 @@ async function pageRapports() {
       ["Taux de retard", stats.taux_retard + " %", "rouge"]])}
     ${bloc("Rapport anomalies", [
       ["Total", ano.total], ["Critiques", ano.critiques, "rouge"],
-      ["Majeures", ano.majeures, "orange"], ["Mineures", ano.mineures, "jaune"],
+      ["Hautes", ano.hautes, "orange"], ["Moyennes", ano.moyennes, "jaune"],
+      ["Faibles", ano.faibles, "vert"],
       ["Ouvertes", ano.ouvertes, "rouge"], ["En cours", ano.en_cours, "jaune"],
       ["Résolues", ano.resolues, "vert"]])}
     ${bloc("Indicateurs", [
@@ -1531,17 +1573,18 @@ async function pageRecherche(params) {
 // BUREAU DES MÉTHODES
 // ==========================================================================
 
+// §5 : quatre niveaux de criticité machine
 const CRITICITES = {
-  critique: ["🔴", "Critique"], importante: ["🟠", "Importante"],
-  normale: ["🟡", "Normale"], faible: ["🟢", "Faible"],
+  critique: ["🔴", "Critique"], haute: ["🟠", "Haute"],
+  moyenne: ["🟡", "Moyenne"], faible: ["🟢", "Faible"],
 };
 const NIVEAUX_CHARGE = { surcharge: "🔴", elevee: "🟠", normale: "🟢" };
 const COMPETENCES = ["mecanique", "electrique", "hydraulique", "pneumatique",
   "automatisme", "instrumentation", "autre"];
 
 function etiquetteCriticite(c) {
-  const [i, t] = CRITICITES[c] || CRITICITES.normale;
-  return `<span class="etiquette crit-${c || "normale"}">${i} ${t}</span>`;
+  const [i, t] = CRITICITES[c] || CRITICITES.moyenne;
+  return `<span class="etiquette crit-${c || "moyenne"}">${i} ${t}</span>`;
 }
 
 // --------------------------------------------------------------------------
@@ -2011,4 +2054,313 @@ async function appliquerTempsStandard(tacheId, minutes) {
     justification: "Ajustement d'après l'écart constaté entre temps prévu et temps réel" } });
   notifier("Durée interne mise à jour", "succes");
   router();
+}
+
+// ==========================================================================
+// ESPACE TECHNICIEN (§22, §23, §26, §36, §51)
+// ==========================================================================
+
+const MOTIFS_NON_REALISATION = [
+  ["machine_indisponible", "Machine indisponible"],
+  ["piece_indisponible", "Pièce indisponible"],
+  ["manque_de_temps", "Manque de temps"],
+  ["probleme_securite", "Problème de sécurité"],
+  ["panne", "Panne"],
+  ["acces_impossible", "Accès impossible"],
+  ["autre", "Autre"],
+];
+
+const STATUTS_OT = {
+  ouvert: ["📋", "Ouvert", "et-bleu"], en_cours: ["🔧", "En cours", "et-orange"],
+  termine: ["✅", "Terminé", "et-vert"], annule: ["❌", "Annulé", "et-gris"],
+};
+
+async function pageMonEspace() {
+  const d = await api("/api/mon-espace");
+  const i = d.indicateurs;
+  const carte = (classe, valeur, libelle, lien) => `
+    <div class="indicateur ${classe} ${lien ? "cliquable" : ""}"
+      ${lien ? `onclick="location.hash='${lien}'"` : ""}>
+      <div class="valeur">${valeur}</div><div class="libelle">${libelle}</div></div>`;
+
+  $("#page").innerHTML = `
+    <h2 class="titre-page">Bonjour ${h(UTILISATEUR.nom)}</h2>
+    <p class="description">Vos travaux du ${frDate(aujourdhui())}</p>
+    <div class="grille k4" style="margin-bottom:16px">
+      ${carte("orange", i.aujourdhui, "🔔 À réaliser aujourd'hui", "/mes-interventions")}
+      ${carte("bleu", i.en_cours, "🔧 En cours", "/mes-interventions")}
+      ${carte("vert", i.terminees, "✅ Terminées aujourd'hui", "/mon-historique")}
+      ${carte("rouge", i.en_retard, "⏰ En retard", "/mon-planning")}
+      ${carte("jaune", i.cette_semaine, "📅 Cette semaine", "/mon-planning")}
+      ${carte("rouge", i.anomalies_ouvertes, "⚠️ Mes anomalies ouvertes", "/mes-anomalies")}
+    </div>
+
+    <div class="carte"><h3>Mes ordres de travail (${d.ordres_travail.length})</h3>
+      ${d.ordres_travail.length ? d.ordres_travail.map(o => `
+        <div class="carte-ot">
+          <div class="corps">
+            <div class="titre-ot"><b>${h(o.numero)}</b> — ${h(o.machine_nom)}
+              ${etiquetteCriticite(o.criticite)}</div>
+            <div class="mini">${frDate(o.date_prevue)} · ${h(o.heure_debut || "")}–${h(o.heure_fin || "")}
+              · ${o.nb_taches} tâche(s) · ${h(o.duree_estimee_texte)}
+              ${o.localisation ? " · " + h(o.localisation) : ""}</div>
+            <div class="barre-avancement"><div style="width:${o.avancement}%"></div></div>
+          </div>
+          <button class="principal" onclick="ouvrirMonOT(${o.id})">OUVRIR</button>
+        </div>`).join("")
+      : '<div class="vide">Aucun ordre de travail en cours ne vous est attribué</div>'}
+    </div>
+
+    ${d.retards.length ? `<div class="carte"><h3>⏰ En retard (${d.retards.length})</h3>
+      <div class="tableau-boite"><table><tbody>${d.retards.map(r => `<tr>
+        <td>${frDate(r.date_prevue)}</td><td><b>${h(r.code_gamme || "")}</b></td>
+        <td>${h(r.tache_nom)}</td><td>${h(r.machine_nom)}</td>
+        <td class="actions"><button class="petit principal"
+          onclick="demarrerDepuisPlanning(${r.id})">Démarrer</button></td></tr>`).join("")}
+      </tbody></table></div></div>` : ""}
+
+    ${d.anomalies.length ? `<div class="carte"><h3>⚠️ Mes anomalies ouvertes</h3>
+      <div class="tableau-boite"><table><tbody>${d.anomalies.map(a => `<tr>
+        <td>${frDate(a.date_detection)}</td><td>${h(a.machine_nom)}</td>
+        <td>${h(a.composant || "")}</td><td>${h(a.description)}</td>
+        <td>${etiquetteGravite(a.gravite)}</td></tr>`).join("")}
+      </tbody></table></div></div>` : ""}`;
+}
+
+function etiquetteGravite(g) {
+  const gravites = { critique: ["🔴", "Critique", "et-rouge"], haute: ["🟠", "Haute", "et-orange"],
+    moyenne: ["🟡", "Moyenne", "et-jaune"], faible: ["🟢", "Faible", "et-vert"] };
+  const [i, t, c] = gravites[g] || ["⚪", g || "—", "et-gris"];
+  return `<span class="etiquette ${c}">${i} ${t}</span>`;
+}
+
+async function pageMesInterventions(params) {
+  const tous = params && params.get("tous") === "1";
+  const liste = await api(`/api/mes-interventions${tous ? "?tous=true" : ""}`);
+  $("#page").innerHTML = `
+    <h2 class="titre-page">Mes interventions</h2>
+    <p class="description">Les ordres de travail que le bureau des méthodes vous a attribués
+      apparaissent ici automatiquement.</p>
+    <div class="barre-actions">
+      <button class="${tous ? "" : "principal"}" onclick="location.hash='/mes-interventions'">En cours</button>
+      <button class="${tous ? "principal" : ""}" onclick="location.hash='/mes-interventions?tous=1'">Tous</button>
+    </div>
+    ${liste.length ? liste.map(o => { const [ic, tx, cl] = STATUTS_OT[o.statut] || STATUTS_OT.ouvert;
+      return `<div class="carte carte-ot">
+        <div class="corps">
+          <div class="titre-ot"><b>${h(o.numero)}</b> — ${h(o.machine_code ? o.machine_code + " " : "")}${h(o.machine_nom)}
+            <span class="etiquette ${cl}">${ic} ${tx}</span> ${etiquetteCriticite(o.criticite)}</div>
+          <div class="mini">${frDate(o.date_prevue)} · ${h(o.heure_debut || "")}–${h(o.heure_fin || "")}
+            · ${o.nb_taches} tâche(s) · durée estimée ${h(o.duree_estimee_texte)}
+            ${o.atelier ? " · " + h(o.atelier) : ""}${o.localisation ? " · " + h(o.localisation) : ""}</div>
+          <div class="barre-avancement"><div style="width:${o.avancement}%"></div></div>
+          <div class="mini">${o.nb_realisees}/${o.nb_taches} tâche(s) terminée(s)</div>
+        </div>
+        <div class="actions-ot">
+          <button class="principal" onclick="ouvrirMonOT(${o.id})">OUVRIR</button>
+          <button class="petit" onclick="window.open('/api/export/ordre-travail/${o.id}','_blank')">🖨️</button>
+        </div>
+      </div>`; }).join("")
+    : '<div class="carte"><div class="vide">Aucun ordre de travail ne vous est attribué</div></div>'}`;
+}
+
+/** Vue technicien d'un OT : machine, sécurité, gammes et checklists (§24). */
+async function ouvrirMonOT(otId) {
+  const ot = await api(`/api/ordres-travail/${otId}`);
+  const securites = ot.lignes.filter(l => l.consigne_securite || l.epi);
+  $("#page").innerHTML = `
+    <h2 class="titre-page">${h(ot.numero)}</h2>
+    <p class="description">${h(ot.machine_code ? ot.machine_code + " — " : "")}${h(ot.machine_nom)}
+      ${etiquetteCriticite(ot.criticite)} · ${frDate(ot.date_prevue)}
+      · ${h(ot.heure_debut || "")}–${h(ot.heure_fin || "")}</p>
+
+    ${securites.length ? `<div class="carte encadre-securite">
+      <h3>🦺 Sécurité — à lire avant de commencer</h3>
+      ${securites.map(l => `<div style="margin-bottom:6px">
+        <b>${h(l.code_gamme || "")}</b> ${l.epi ? `— <b>EPI :</b> ${h(l.epi)}` : ""}
+        ${l.etat_machine_requis ? `— <b>État machine :</b> ${h(l.etat_machine_requis)}` : ""}
+        ${l.consigne_securite ? `<div class="mini">${h(l.consigne_securite)}</div>` : ""}
+      </div>`).join("")}</div>` : ""}
+
+    <div class="carte"><h3>Travaux à réaliser (${ot.lignes.length})</h3>
+      <div class="tableau-boite"><table><thead><tr>
+        <th>Gamme</th><th>Opération</th><th>Durée</th><th>Matériel</th><th>Statut</th><th></th>
+      </tr></thead><tbody>${ot.lignes.map(l => `<tr>
+        <td><b>${h(l.code_gamme || "")}</b></td>
+        <td>${h(l.nom)}<div class="mini">${h(l.type_maintenance || "")}</div></td>
+        <td>${h(l.duree_texte)}</td>
+        <td class="mini">${h(l.materiel || "—")}</td>
+        <td>${etiquettePlanning(l.statut)}</td>
+        <td class="actions">
+          ${l.statut === "realisee" ? "✅"
+            : `<button class="petit principal" onclick="demarrerDepuisPlanning(${l.planning_id})">
+                 ▶️ Réaliser</button>
+               <button class="petit danger" onclick="modaleNonRealisee(${l.planning_id})">
+                 ⛔ Non réalisée</button>`}
+        </td></tr>`).join("")}</tbody></table></div>
+    </div>
+    <div class="barre-actions">
+      <button onclick="window.open('/api/export/ordre-travail/${ot.id}','_blank')">🖨️ Imprimer</button>
+      <button onclick="location.hash='/mes-interventions'">← Retour à mes interventions</button>
+    </div>`;
+}
+
+async function demarrerDepuisPlanning(planningId) {
+  try {
+    const r = await api("/api/interventions/demarrer", { json: { planning_id: planningId } });
+    location.hash = `/interventions?id=${r.id}`;
+  } catch (e) { /* notification déjà affichée */ }
+}
+
+/** §26 : motif normalisé + commentaire obligatoire. */
+function modaleNonRealisee(planningId) {
+  ouvrirModale("⛔ Tâche non réalisée", `
+    <p class="mini">Indiquez pourquoi la tâche n'a pas pu être réalisée. Le bureau des
+      méthodes en sera informé et pourra la replanifier.</p>
+    <div class="ligne-champs">
+      ${champ("Motif", "motif", "machine_indisponible", "select", MOTIFS_NON_REALISATION)}
+      ${champ("Commentaire (obligatoire)", "commentaire", "", "textarea")}
+    </div>`, [
+    { texte: "Annuler" },
+    { texte: "Enregistrer", classe: "principal danger", action: async f => {
+      const d = donneesFormulaire(f);
+      if (!d.commentaire || d.commentaire.trim().length < 3) {
+        notifier("Le commentaire est obligatoire", "erreur"); return false;
+      }
+      await api(`/api/planning/${planningId}/non-realisee`, { json: {
+        motif: d.motif, commentaire: d.commentaire } });
+      notifier("Tâche déclarée non réalisée — le bureau des méthodes est informé", "succes");
+      fermerModales(); router();
+    } },
+  ]);
+}
+
+async function pageMonPlanning() {
+  const liste = await api("/api/mon-planning");
+  $("#page").innerHTML = `
+    <h2 class="titre-page">Mon planning</h2>
+    <p class="description">Vos interventions des 30 prochains jours</p>
+    <div class="carte">${liste.length ? `<div class="tableau-boite"><table><thead><tr>
+      <th>Date</th><th>Heure</th><th>OT</th><th>Gamme</th><th>Opération</th><th>Machine</th>
+      <th>Durée</th><th>Statut</th><th></th></tr></thead><tbody>
+      ${liste.map(o => `<tr class="${o.date_prevue < aujourdhui() && o.statut === "planifiee" ? "ligne-retard" : ""}">
+        <td>${frDate(o.date_prevue)}</td><td>${h(o.heure_prevue || "")}</td>
+        <td>${h(o.numero_ot || "—")}</td><td><b>${h(o.code_gamme || "")}</b></td>
+        <td>${h(o.tache_nom)}</td>
+        <td>${h(o.machine_nom)}${o.localisation ? `<div class="mini">${h(o.localisation)}</div>` : ""}</td>
+        <td>${h(o.duree_texte)}</td><td>${etiquettePlanning(o.statut)}</td>
+        <td class="actions">${["planifiee", "en_attente", "en_cours"].includes(o.statut) ? `
+          <button class="petit principal" onclick="demarrerDepuisPlanning(${o.id})">▶️</button>
+          <button class="petit danger" onclick="modaleNonRealisee(${o.id})">⛔</button>` : ""}
+        </td></tr>`).join("")}</tbody></table></div>`
+      : '<div class="vide">Aucune intervention planifiée</div>'}</div>`;
+}
+
+async function pageMesAnomalies() {
+  const liste = await api("/api/mes-anomalies");
+  $("#page").innerHTML = `
+    <h2 class="titre-page">Mes anomalies</h2>
+    <p class="description">Anomalies que vous avez déclarées</p>
+    <div class="barre-actions">
+      <button class="principal danger" onclick="modaleAnomalie()">⚠️ Déclarer une anomalie</button>
+    </div>
+    <div class="carte">${liste.length ? `<div class="tableau-boite"><table><thead><tr>
+      <th>Date</th><th>Machine</th><th>Composant</th><th>Description</th><th>Gravité</th>
+      <th>État</th></tr></thead><tbody>
+      ${liste.map(a => `<tr><td>${frDate(a.date_detection)}</td>
+        <td>${h(a.machine_nom)}</td><td>${h(a.composant || "")}</td>
+        <td>${h(a.description)}</td><td>${etiquetteGravite(a.gravite)}</td>
+        <td>${h(a.etat)}</td></tr>`).join("")}</tbody></table></div>`
+      : '<div class="vide">Aucune anomalie déclarée</div>'}</div>`;
+}
+
+async function pageMonHistorique() {
+  const liste = await api("/api/mon-historique");
+  const resultats = { conforme: ["✅", "Conforme", "et-vert"],
+    conforme_observation: ["⚠️", "Avec observation", "et-orange"],
+    non_conforme: ["❌", "Non conforme", "et-rouge"],
+    non_realisee: ["⛔", "Non réalisée", "et-gris"] };
+  $("#page").innerHTML = `
+    <h2 class="titre-page">Mon historique</h2>
+    <p class="description">Vos interventions terminées</p>
+    <div class="carte">${liste.length ? `<div class="tableau-boite"><table><thead><tr>
+      <th>Date</th><th>OT</th><th>Gamme</th><th>Opération</th><th>Machine</th>
+      <th>Durée réelle</th><th>Résultat</th></tr></thead><tbody>
+      ${liste.map(i => { const [ic, tx, cl] = resultats[i.resultat] || ["", i.resultat || "", "et-gris"];
+        return `<tr><td>${frDate(i.date_intervention)}</td><td>${h(i.numero_ot || "—")}</td>
+        <td><b>${h(i.code_gamme || "")}</b></td><td>${h(i.tache_nom || "")}</td>
+        <td>${h(i.machine_nom)}</td><td>${minutes(i.duree_reelle)}</td>
+        <td><span class="etiquette ${cl}">${ic} ${tx}</span></td></tr>`; }).join("")}
+      </tbody></table></div>` : '<div class="vide">Aucune intervention terminée</div>'}</div>`;
+}
+
+// ==========================================================================
+// NOTIFICATIONS (§34) et JOURNAL D'AUDIT (§42)
+// ==========================================================================
+
+let TIMER_NOTIFICATIONS = null;
+
+async function rafraichirNotifications() {
+  if (!UTILISATEUR) return;
+  try {
+    const d = await api("/api/notifications?non_lues=true");
+    const badge = $("#badge-notifications");
+    if (!badge) return;
+    badge.textContent = d.non_lues;
+    badge.style.display = d.non_lues ? "inline-block" : "none";
+  } catch (e) { /* silencieux */ }
+}
+
+async function ouvrirNotifications() {
+  const d = await api("/api/notifications");
+  ouvrirModale(`🔔 Notifications (${d.non_lues} non lue(s))`, `
+    <div class="liste-notifications">${d.notifications.length ? d.notifications.map(n => `
+      <div class="notification-ligne ${n.lue ? "" : "non-lue"} grav-${n.gravite}"
+           onclick="allerNotification(${n.id}, '${n.lien || ""}')">
+        <div class="icone">${n.icone}</div>
+        <div class="corps"><b>${h(n.titre)}</b>
+          <div class="mini">${h(n.message || "")}</div>
+          <div class="mini">${h(String(n.date_creation).replace("T", " ").slice(0, 16))}</div>
+        </div>
+      </div>`).join("") : '<div class="vide">Aucune notification</div>'}</div>`, [
+    { texte: "Fermer" },
+    { texte: "Tout marquer comme lu", classe: "principal", action: async () => {
+      await api("/api/notifications/tout-lu", { method: "POST" });
+      await rafraichirNotifications();
+      fermerModales();
+    } },
+  ]);
+}
+
+async function allerNotification(id, lien) {
+  await api(`/api/notifications/${id}/lue`, { method: "POST" });
+  await rafraichirNotifications();
+  fermerModales();
+  if (lien) location.hash = lien;
+}
+
+async function pageAudit(params) {
+  const type = (params && params.get("type_objet")) || "";
+  const lignes = await api("/api/audit" + (type ? `?type_objet=${type}` : ""));
+  const types = ["", "tache", "machine", "manuel", "planning", "intervention", "anomalie",
+    "ordre_travail", "arret", "utilisateur"];
+  $("#page").innerHTML = `
+    <h2 class="titre-page">Journal d'audit</h2>
+    <p class="description">Toutes les actions importantes sont tracées : qui, quand, quoi,
+      ancienne et nouvelle valeur (§42).</p>
+    <div class="barre-actions">${types.map(t =>
+      `<button class="${type === t ? "principal" : ""}"
+        onclick="location.hash='/audit${t ? "?type_objet=" + t : ""}'">${t || "Tout"}</button>`).join("")}
+    </div>
+    <div class="carte"><div class="tableau-boite"><table><thead><tr>
+      <th>Date et heure</th><th>Utilisateur</th><th>Objet</th><th>N°</th><th>Action</th>
+      <th>Détail</th></tr></thead><tbody>
+      ${lignes.map(l => `<tr>
+        <td>${h(String(l.date_evenement).replace("T", " ").slice(0, 19))}</td>
+        <td>${h(l.utilisateur_nom || "système")}</td>
+        <td>${h(l.type_objet)}</td><td>${l.objet_id || ""}</td>
+        <td><span class="etiquette et-bleu">${h(l.action)}</span></td>
+        <td class="mini">${h(l.details || "")}</td></tr>`).join("")
+      || '<tr><td colspan="6" class="vide">Aucune trace</td></tr>'}
+    </tbody></table></div></div>`;
 }

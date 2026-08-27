@@ -272,8 +272,9 @@ def exporter_rapport(debut: str | None = None, fin: str | None = None) -> Path:
 
     elements.append(Paragraph("Anomalies", S_H2))
     elements.append(_tableau([
-        ["Total", "Critiques", "Majeures", "Mineures", "Ouvertes", "En cours", "Résolues"],
-        [ano["total"], ano["critiques"], ano["majeures"], ano["mineures"],
+        ["Total", "Critiques", "Hautes", "Moyennes", "Faibles", "Ouvertes", "En cours",
+         "Résolues"],
+        [ano["total"], ano["critiques"], ano["hautes"], ano["moyennes"], ano["faibles"],
          ano["ouvertes"], ano["en_cours"], ano["resolues"]]]))
     elements.append(Spacer(1, 4 * mm))
 
@@ -392,8 +393,8 @@ def ordre_travail_pdf(ot: dict) -> Path:
     elements = _entete(f"ORDRE DE TRAVAIL {ot['numero']}",
                        f"{ot.get('machine_code') or ''} {ot['machine_nom']}".strip())
 
-    criticites = {"critique": "CRITIQUE", "importante": "Importante",
-                  "normale": "Normale", "faible": "Faible"}
+    criticites = {"critique": "CRITIQUE", "haute": "Haute",
+                  "moyenne": "Moyenne", "faible": "Faible"}
     entete = [
         ["Machine", f"{ot.get('machine_code') or ''} {ot['machine_nom']}".strip(),
          "Date", _fr(ot["date_prevue"])],

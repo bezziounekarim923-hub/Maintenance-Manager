@@ -17,9 +17,10 @@ PERMISSIONS = {
         "anomalies", "rapports", "compteurs", "alertes", "recherche",
         # Bureau des méthodes
         "arrets", "ordres_travail", "charge", "competences", "kpi", "pannes", "pieces",
+        "audit", "notifications",
     },
     "intervenant": {"interventions", "anomalies", "planning:lecture", "recherche",
-                    "ordres_travail:lecture", "pannes"},
+                    "ordres_travail:lecture", "pannes", "notifications"},
 }
 
 

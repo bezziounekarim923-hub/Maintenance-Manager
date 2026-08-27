@@ -48,14 +48,17 @@ def rapport_anomalies(debut: str | None = None, fin: str | None = None) -> dict:
     lignes = db.query(
         "SELECT gravite, etat, COUNT(*) n FROM anomalies WHERE date(date_detection) BETWEEN ? AND ?"
         " GROUP BY gravite, etat", (d, f))
-    resultat = {"periode": {"debut": d, "fin": f}, "total": 0, "critiques": 0, "majeures": 0,
-                "mineures": 0, "ouvertes": 0, "en_cours": 0, "resolues": 0}
-    cle_gravite = {"critique": "critiques", "majeure": "majeures", "mineure": "mineures"}
+    resultat = {"periode": {"debut": d, "fin": f}, "total": 0, "critiques": 0, "hautes": 0,
+                "moyennes": 0, "faibles": 0, "ouvertes": 0, "en_cours": 0, "en_attente": 0,
+                "resolues": 0, "cloturees": 0}
+    cle_gravite = {"critique": "critiques", "haute": "hautes", "moyenne": "moyennes",
+                   "faible": "faibles"}
+    cle_etat = {"ouverte": "ouvertes", "en_cours": "en_cours", "en_attente": "en_attente",
+                "resolue": "resolues", "cloturee": "cloturees"}
     for l in lignes:
         resultat["total"] += l["n"]
-        resultat[cle_gravite.get(l["gravite"], "mineures")] += l["n"]
-        resultat[{"ouverte": "ouvertes", "en_cours": "en_cours",
-                  "resolue": "resolues"}[l["etat"]]] += l["n"]
+        resultat[cle_gravite.get(l["gravite"], "moyennes")] += l["n"]
+        resultat[cle_etat.get(l["etat"], "ouvertes")] += l["n"]
     return resultat
 
 

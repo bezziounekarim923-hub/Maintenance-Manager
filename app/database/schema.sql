@@ -9,6 +9,11 @@ CREATE TABLE IF NOT EXISTS utilisateurs (
     role TEXT NOT NULL DEFAULT 'intervenant', -- administrateur | responsable | intervenant
     email TEXT,
     telephone TEXT,
+    matricule TEXT,
+    service TEXT,
+    atelier TEXT,
+    habilitations TEXT,
+    disponibilite TEXT NOT NULL DEFAULT 'disponible', -- disponible|absent|conge|formation
     actif INTEGER NOT NULL DEFAULT 1,
     date_creation TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -28,11 +33,12 @@ CREATE TABLE IF NOT EXISTS machines (
     designation TEXT,
     localisation TEXT,
     fabricant TEXT,
-    criticite TEXT NOT NULL DEFAULT 'normale', -- critique|importante|normale|faible
+    criticite TEXT NOT NULL DEFAULT 'moyenne', -- §5 : critique|haute|moyenne|faible
     date_mise_en_service TEXT,
     etat TEXT NOT NULL DEFAULT 'en_service', -- en_service|maintenance|arret_planifie|en_panne|hors_service
     photo TEXT,
     commentaire TEXT,
+    actif INTEGER NOT NULL DEFAULT 1,    -- suppression logique (§43)
     date_creation TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -142,7 +148,10 @@ CREATE TABLE IF NOT EXISTS planning (
     date_report TEXT,
     arret_id INTEGER REFERENCES arrets(id) ON DELETE SET NULL,
     ordre_travail_id INTEGER REFERENCES ordres_travail(id) ON DELETE SET NULL,
-    statut TEXT NOT NULL DEFAULT 'planifiee', -- planifiee|en_cours|realisee|non_realisee|reportee|annulee
+    statut TEXT NOT NULL DEFAULT 'planifiee',
+    -- brouillon|planifiee|en_attente|en_cours|realisee|non_realisee|reportee|annulee|bloquee
+    motif_non_realisation TEXT,          -- machine_indisponible|piece_indisponible|...
+    commentaire_non_realisation TEXT,
     priorite TEXT NOT NULL DEFAULT 'normale',
     commentaire TEXT,
     date_creation TEXT NOT NULL DEFAULT (datetime('now'))
@@ -160,6 +169,8 @@ CREATE TABLE IF NOT EXISTS interventions (
     duree_reelle INTEGER,                -- minutes
     valeur_compteur REAL,
     resultat TEXT,                       -- conforme|non_conforme|conforme_observation|non_realisee
+    motif_non_realisation TEXT,
+    commentaire_non_realisation TEXT,
     observations TEXT,
     signature TEXT,
     consigne_lue INTEGER NOT NULL DEFAULT 0,
@@ -176,6 +187,9 @@ CREATE TABLE IF NOT EXISTS checklist_resultats (
     ordre INTEGER NOT NULL DEFAULT 1,
     description TEXT NOT NULL,
     etat TEXT NOT NULL DEFAULT 'non_realisee', -- non_realisee|realisee|anomalie
+    motif_non_realisation TEXT,
+    date_validation TEXT,                -- horodatage de la validation de l'étape (§25)
+    validee_par INTEGER REFERENCES utilisateurs(id) ON DELETE SET NULL,
     valeur_mesuree REAL,
     resultat_mesure TEXT,                -- ok|hors_limite
     commentaire TEXT
@@ -297,6 +311,26 @@ CREATE TABLE IF NOT EXISTS pieces_taches (
     UNIQUE(tache_id, piece_id)
 );
 
+-- Notifications internes (§34) : le bureau des méthodes et les techniciens sont
+-- informés dans l'application, sans envoi manuel de fichiers.
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    destinataire_id INTEGER REFERENCES utilisateurs(id) ON DELETE CASCADE,
+    destinataire_role TEXT,              -- diffusion à un rôle entier (ex: responsable)
+    type TEXT NOT NULL,                  -- ot_attribue|intervention_terminee|tache_non_realisee|
+                                         -- anomalie|anomalie_critique|retard|report
+    titre TEXT NOT NULL,
+    message TEXT,
+    lien TEXT,                           -- route de l'interface (#/ordres-travail)
+    objet_type TEXT,
+    objet_id INTEGER,
+    gravite TEXT NOT NULL DEFAULT 'info', -- info|attention|critique
+    lue INTEGER NOT NULL DEFAULT 0,
+    date_creation TEXT NOT NULL DEFAULT (datetime('now')),
+    date_lecture TEXT,
+    emetteur_id INTEGER REFERENCES utilisateurs(id) ON DELETE SET NULL
+);
+
 CREATE TABLE IF NOT EXISTS parametres (
     cle TEXT PRIMARY KEY,
     valeur TEXT
@@ -308,3 +342,5 @@ CREATE INDEX IF NOT EXISTS idx_interventions_machine ON interventions(machine_id
 CREATE INDEX IF NOT EXISTS idx_anomalies_etat ON anomalies(etat, gravite);
 CREATE INDEX IF NOT EXISTS idx_arrets_date ON arrets(date_arret, machine_id);
 CREATE INDEX IF NOT EXISTS idx_ot_date ON ordres_travail(date_prevue, statut);
+CREATE INDEX IF NOT EXISTS idx_notifications ON notifications(destinataire_id, lue);
+CREATE INDEX IF NOT EXISTS idx_historique_objet ON historique(type_objet, objet_id);

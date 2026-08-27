@@ -124,6 +124,11 @@ def enregistrer_checklist(intervention_id: int, resultats: list[dict]) -> None:
             valeur, mesure.get("mesure_min"), mesure.get("mesure_max"),
             mesure.get("mesure_limite"), mesure.get("mesure_limite_type") or "min")
         db.execute(
+            "UPDATE checklist_resultats SET date_validation=datetime('now'),"
+            " motif_non_realisation=COALESCE(?, motif_non_realisation),"
+            " validee_par=COALESCE(?, validee_par) WHERE id=?",
+            (r.get("motif_non_realisation"), r.get("validee_par"), r["id"]))
+        db.execute(
             "UPDATE checklist_resultats SET etat=?, valeur_mesuree=?, resultat_mesure=?,"
             " commentaire=? WHERE id = ? AND intervention_id = ?",
             (r.get("etat", "non_realisee"), valeur, resultat_mesure,
@@ -158,9 +163,12 @@ def cloturer_intervention(intervention_id: int, donnees: dict,
     valeur_compteur = donnees.get("valeur_compteur")
     db.execute(
         "UPDATE interventions SET heure_fin=?, duree_reelle=?, valeur_compteur=?, resultat=?,"
-        " observations=?, signature=?, consigne_lue=? WHERE id = ?",
+        " observations=?, signature=?, consigne_lue=?, motif_non_realisation=?,"
+        " commentaire_non_realisation=? WHERE id = ?",
         (heure_fin, duree, valeur_compteur, resultat, donnees.get("observations"),
-         donnees.get("signature"), 1 if donnees.get("consigne_lue") else 0, intervention_id))
+         donnees.get("signature"), 1 if donnees.get("consigne_lue") else 0,
+         donnees.get("motif_non_realisation"), donnees.get("commentaire_non_realisation"),
+         intervention_id))
 
     if valeur_compteur and inter.get("machine_id"):
         _maj_compteur_principal(inter["machine_id"], float(valeur_compteur), utilisateur_id)
@@ -175,8 +183,48 @@ def cloturer_intervention(intervention_id: int, donnees: dict,
                 inter["planning_id"], date.today(),
                 float(valeur_compteur) if valeur_compteur else None)
     db.journaliser("intervention", intervention_id, "cloture", resultat, utilisateur_id)
+    _notifier_cloture(intervention_id, resultat, donnees, utilisateur_id)
+    if inter.get("planning_id"):
+        occ = db.query_one("SELECT ordre_travail_id FROM planning WHERE id = ?",
+                           (inter["planning_id"],))
+        if occ and occ.get("ordre_travail_id"):
+            from app.methodes.bureau import rafraichir_statut_ot
+            rafraichir_statut_ot(occ["ordre_travail_id"])
     return {"intervention_id": intervention_id, "resultat": resultat,
             "prochaine_occurrence": prochaine}
+
+
+def _notifier_cloture(intervention_id: int, resultat: str, donnees: dict,
+                      utilisateur_id: int | None) -> None:
+    """Le bureau des méthodes voit immédiatement le résultat de l'intervention (§32, §34)."""
+    from app.notifications import service as notifications
+
+    detail = db.query_one(
+        "SELECT i.duree_reelle, t.code_gamme, t.nom AS tache_nom, t.duree_prevue,"
+        " t.duree_interne, m.nom AS machine_nom, u.nom AS intervenant_nom"
+        " FROM interventions i LEFT JOIN taches t ON t.id = i.tache_id"
+        " JOIN machines m ON m.id = i.machine_id"
+        " LEFT JOIN utilisateurs u ON u.id = i.intervenant_id WHERE i.id = ?",
+        (intervention_id,)) or {}
+    libelles = {"conforme": "conforme", "conforme_observation": "conforme avec observation",
+                "non_conforme": "NON CONFORME", "non_realisee": "non réalisée"}
+    prevu = int(detail.get("duree_interne") or detail.get("duree_prevue") or 0)
+    reel = int(detail.get("duree_reelle") or 0)
+    notifications.notifier_methodes(
+        "intervention_terminee",
+        f"Intervention terminée : {detail.get('code_gamme') or ''} {detail.get('tache_nom') or ''}",
+        f"{detail.get('machine_nom') or ''} — {detail.get('intervenant_nom') or ''} :"
+        f" {libelles.get(resultat, resultat)}. Temps prévu {prevu} min / réel {reel} min.",
+        lien="/historique", objet_type="intervention", objet_id=intervention_id,
+        emetteur_id=utilisateur_id)
+    if donnees.get("motif_non_realisation"):
+        notifications.notifier_methodes(
+            "tache_non_realisee",
+            f"Tâche non réalisée : {detail.get('tache_nom') or ''}",
+            f"Motif : {donnees.get('motif_non_realisation')} — "
+            f"{donnees.get('commentaire_non_realisation') or ''}",
+            lien="/planning", objet_type="intervention", objet_id=intervention_id,
+            emetteur_id=utilisateur_id)
 
 
 def valider_par_responsable(intervention_id: int, utilisateur_id: int | None) -> None:

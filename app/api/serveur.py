@@ -20,6 +20,8 @@ from app.database import db, sauvegarde
 from app.database.securite import a_le_droit, hacher_mot_de_passe, verifier_mot_de_passe
 from app.maintenance import taches as taches_mod
 from app.methodes import bureau, indicateurs
+from app.notifications import service as notifications
+from app.technicien import service as technicien
 from app.manuals import service as manuels_mod
 from app.planning import planificateur
 from app.reports import pdf_export, rapports
@@ -684,8 +686,12 @@ def export_intervention(intervention_id: int, u: dict = Depends(utilisateur_cour
 
 @app.get("/api/utilisateurs")
 def liste_utilisateurs(u: dict = Depends(utilisateur_courant)):
-    return db.query("SELECT id, nom, identifiant, role, email, telephone, actif"
-                    " FROM utilisateurs ORDER BY nom")
+    # §45 : le technicien n'a pas accès à la liste du personnel
+    if u["role"] == "intervenant":
+        raise HTTPException(403, "Accès réservé au bureau des méthodes")
+    return db.query("SELECT id, nom, identifiant, role, email, telephone, actif, matricule,"
+                    " service, atelier, habilitations, disponibilite"
+                    " FROM utilisateurs WHERE actif = 1 ORDER BY nom")
 
 
 @app.post("/api/utilisateurs")
@@ -694,18 +700,22 @@ def creer_utilisateur(donnees: dict = Body(...), u: dict = Depends(exiger("utili
                     (donnees.get("identifiant"),)):
         raise HTTPException(400, "Identifiant déjà utilisé")
     uid = db.execute(
-        "INSERT INTO utilisateurs (nom, identifiant, mot_de_passe, role, email, telephone)"
-        " VALUES (?,?,?,?,?,?)",
+        "INSERT INTO utilisateurs (nom, identifiant, mot_de_passe, role, email, telephone,"
+        " matricule, service, atelier, habilitations, disponibilite) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         (donnees["nom"], donnees["identifiant"],
          hacher_mot_de_passe(donnees.get("mot_de_passe") or "1234"),
-         donnees.get("role", "intervenant"), donnees.get("email"), donnees.get("telephone")))
+         donnees.get("role", "intervenant"), donnees.get("email"), donnees.get("telephone"),
+         donnees.get("matricule"), donnees.get("service"), donnees.get("atelier"),
+         donnees.get("habilitations"), donnees.get("disponibilite", "disponible")))
     return {"id": uid}
 
 
 @app.put("/api/utilisateurs/{utilisateur_id}")
 def modifier_utilisateur(utilisateur_id: int, donnees: dict = Body(...),
                          u: dict = Depends(exiger("utilisateurs"))):
-    champs = {c: donnees[c] for c in ("nom", "role", "email", "telephone", "actif")
+    champs = {c: donnees[c] for c in ("nom", "role", "email", "telephone", "actif",
+                                      "matricule", "service", "atelier", "habilitations",
+                                      "disponibilite")
               if c in donnees}
     if champs:
         db.execute(f"UPDATE utilisateurs SET {', '.join(f'{c}=?' for c in champs)} WHERE id=?",
@@ -919,6 +929,101 @@ def api_ecarts(debut: str | None = None, fin: str | None = None,
 def api_plan_annuel(annee: int | None = None, machine_id: int | None = None,
                     u: dict = Depends(utilisateur_courant)):
     return indicateurs.plan_annuel(annee, machine_id)
+
+
+# --------------------------------------------------------------------------- #
+# Espace technicien (§22, §23, §36, §51)
+# --------------------------------------------------------------------------- #
+
+
+@app.get("/api/mon-espace")
+def api_mon_espace(u: dict = Depends(utilisateur_courant)):
+    return technicien.mon_tableau_de_bord(u["id"])
+
+
+@app.get("/api/mes-interventions")
+def api_mes_interventions(tous: bool = False, u: dict = Depends(utilisateur_courant)):
+    return technicien.mes_ordres_travail(u["id"], inclure_termines=tous)
+
+
+@app.get("/api/mon-planning")
+def api_mon_planning(debut: str | None = None, fin: str | None = None,
+                     u: dict = Depends(utilisateur_courant)):
+    return technicien.mon_planning(u["id"], debut, fin)
+
+
+@app.get("/api/mes-anomalies")
+def api_mes_anomalies(etat: str | None = None, u: dict = Depends(utilisateur_courant)):
+    return technicien.mes_anomalies(u["id"], etat)
+
+
+@app.get("/api/mon-historique")
+def api_mon_historique(u: dict = Depends(utilisateur_courant)):
+    return technicien.mon_historique(u["id"])
+
+
+@app.get("/api/motifs-non-realisation")
+def api_motifs(u: dict = Depends(utilisateur_courant)):
+    return [{"code": c, "libelle": l} for c, l in technicien.MOTIFS_NON_REALISATION.items()]
+
+
+@app.post("/api/planning/{planning_id}/non-realisee")
+def api_non_realisee(planning_id: int, donnees: dict = Body(...),
+                     u: dict = Depends(exiger("interventions"))):
+    try:
+        return technicien.declarer_non_realisee(
+            planning_id, donnees.get("motif", ""), donnees.get("commentaire", ""), u["id"])
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+# --------------------------------------------------------------------------- #
+# Notifications (§34)
+# --------------------------------------------------------------------------- #
+
+
+@app.get("/api/notifications")
+def api_notifications(non_lues: bool = False, u: dict = Depends(utilisateur_courant)):
+    return {"notifications": notifications.lister(u, non_lues),
+            "non_lues": notifications.nb_non_lues(u)}
+
+
+@app.post("/api/notifications/{notification_id}/lue")
+def api_notification_lue(notification_id: int, u: dict = Depends(utilisateur_courant)):
+    notifications.marquer_lue(notification_id, u)
+    return {"ok": True}
+
+
+@app.post("/api/notifications/tout-lu")
+def api_notifications_tout_lu(u: dict = Depends(utilisateur_courant)):
+    return {"nb": notifications.tout_marquer_lu(u)}
+
+
+# --------------------------------------------------------------------------- #
+# Journal d'audit (§42)
+# --------------------------------------------------------------------------- #
+
+
+@app.get("/api/audit")
+def api_audit(type_objet: str | None = None, objet_id: int | None = None,
+              utilisateur_id: int | None = None, action: str | None = None,
+              debut: str | None = None, fin: str | None = None, limite: int = 200,
+              u: dict = Depends(exiger("audit"))):
+    sql = ("SELECT h.*, u.nom AS utilisateur_nom FROM historique h"
+           " LEFT JOIN utilisateurs u ON u.id = h.utilisateur_id WHERE 1=1")
+    params: list = []
+    for champ, valeur, operateur in (("h.type_objet", type_objet, "="),
+                                     ("h.objet_id", objet_id, "="),
+                                     ("h.utilisateur_id", utilisateur_id, "="),
+                                     ("h.action", action, "="),
+                                     ("date(h.date_evenement)", debut, ">="),
+                                     ("date(h.date_evenement)", fin, "<=")):
+        if valeur not in (None, ""):
+            sql += f" AND {champ} {operateur} ?"
+            params.append(valeur)
+    sql += " ORDER BY h.date_evenement DESC LIMIT ?"
+    params.append(min(limite, 1000))
+    return db.query(sql, params)
 
 
 @app.get("/api/version")
